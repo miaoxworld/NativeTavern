@@ -31,9 +31,26 @@
     "riskyMarketingTermMatches": 0,
     "reviewNotesUpdated": true,
     "reviewSubmissionId": "81de8dc6-1c40-41ab-839b-23c9f468196c",
-    "submittedDate": "2026-10-11T09:35:19.966Z",
+    "reviewSubmissionItemId": "ODFkZThkYzYtMWM0MC00MWFiLTgzOWItMjNjOWY0NjgxOTZjfDZ8ODkyOTMyOTcw",
+    "submittedDate": "2026-11-28T12:02:04.864Z",
     "stateAtVerification": "WAITING_FOR_REVIEW",
     "previousLiveVersion": "1.2.14 (build 41)",
+    "screenshotRemediation": {
+      "guideline": "1.1 - Safety - Objectionable Content",
+      "sourceDir": "ios_appstore_v1.2.15_safe",
+      "files": [
+        "01-characters.png",
+        "02-chat.png",
+        "03-live2d.png",
+        "04-data-bank.png",
+        "05-ai-config.png"
+      ],
+      "enUsIphone65SetId": "88cdd9de-db21-4a1c-a0ca-91b4d6c11086",
+      "enUsIpad129SetId": "e6d36e40-3fa9-49ff-9b92-f8136819a91e",
+      "zhHansIphone65SetId": "ba213f2c-bcb8-4029-afb1-96c75eaeafa7",
+      "zhHansIpad129SetId": "6f230b51-da40-4fa6-97f4-c53f3b6be641",
+      "removedOldPosterCount": 16
+    },
     "metadataRestoration": {
       "safeBaseVersion": "1.2.14",
       "detailedSourceVersion": "1.2.13",
