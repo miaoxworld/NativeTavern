@@ -829,7 +829,7 @@ class _AddConnectionDialogState extends ConsumerState<_AddConnectionDialog> {
       loading: () => const CircularProgressIndicator(),
       error: (error, __) => Text(l10n.errorLoadingCharacters('$error')),
       data: (characters) => DropdownButtonFormField<String>(
-        value: _selectedId,
+        value: characters.any((c) => c.id == _selectedId) ? _selectedId : null,
         decoration: InputDecoration(
           labelText: l10n.character,
           border: const OutlineInputBorder(),
@@ -852,7 +852,7 @@ class _AddConnectionDialogState extends ConsumerState<_AddConnectionDialog> {
       loading: () => const CircularProgressIndicator(),
       error: (error, __) => Text(l10n.errorLoadingGroups('$error')),
       data: (groups) => DropdownButtonFormField<String>(
-        value: _selectedId,
+        value: groups.any((g) => g.id == _selectedId) ? _selectedId : null,
         decoration: InputDecoration(
           labelText: l10n.group,
           border: const OutlineInputBorder(),
@@ -875,7 +875,7 @@ class _AddConnectionDialogState extends ConsumerState<_AddConnectionDialog> {
       loading: () => const CircularProgressIndicator(),
       error: (error, __) => Text(l10n.errorLoadingChats('$error')),
       data: (chats) => DropdownButtonFormField<String>(
-        value: _selectedId,
+        value: chats.any((c) => c.id == _selectedId) ? _selectedId : null,
         isExpanded: true,
         decoration: InputDecoration(
           labelText: l10n.chat,

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:native_tavern/domain/models/tool_calling.dart';
+import 'package:native_tavern/domain/services/llm_service.dart';
 import 'package:native_tavern/domain/services/tool_calling/tool_calling_adapter.dart';
 
 final class OpenAiToolCallingAdapter implements ToolCallingAdapter {
@@ -71,7 +72,7 @@ final class OpenAiToolCallingAdapter implements ToolCallingAdapter {
 
     return ToolAssistantMessage(
       text: toolString(message['content']),
-      reasoning: _optionalString(message['reasoning_content']),
+      reasoning: LLMService.extractOpenAIReasoning(message),
       toolCalls: completed,
       finishReason: _optionalString(choice['finish_reason']),
     );
@@ -113,7 +114,10 @@ final class _OpenAiStreamParser implements ToolCallingStreamParser {
       final choice = choices[choiceIndex];
       final delta = toolObject(choice['delta']) ?? const {};
       text.write(toolString(delta['content']));
-      reasoning.write(toolString(delta['reasoning_content']));
+      final extractedReasoning = LLMService.extractOpenAIReasoning(delta);
+      if (extractedReasoning != null) {
+        reasoning.write(extractedReasoning);
+      }
 
       final calls = toolObjectList(delta['tool_calls']);
       for (var listIndex = 0; listIndex < calls.length; listIndex++) {

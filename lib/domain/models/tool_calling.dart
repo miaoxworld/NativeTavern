@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:native_tavern/data/models/chat.dart';
 
 enum ToolChoiceMode { auto, none, required, named }
 
@@ -294,12 +295,14 @@ final class ToolResultMessage {
   final String toolName;
   final Object? output;
   final ToolResultStatus status;
+  final List<ChatAttachment> attachments;
 
   factory ToolResultMessage({
     required String callId,
     required String toolName,
     required Object? output,
     ToolResultStatus status = ToolResultStatus.succeeded,
+    List<ChatAttachment> attachments = const [],
   }) {
     ToolCall._validateIdentity(callId, toolName);
     return ToolResultMessage._(
@@ -307,6 +310,7 @@ final class ToolResultMessage {
       toolName,
       copyToolJsonValue(output),
       status,
+      List<ChatAttachment>.unmodifiable(attachments),
     );
   }
 
@@ -315,6 +319,7 @@ final class ToolResultMessage {
     this.toolName,
     this.output,
     this.status,
+    this.attachments,
   );
 
   bool get isError => status != ToolResultStatus.succeeded;

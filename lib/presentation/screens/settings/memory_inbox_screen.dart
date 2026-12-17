@@ -271,6 +271,9 @@ class _MemoryInboxScreenState extends ConsumerState<MemoryInboxScreen> {
                         .ignore({memory.id}),
                   )
               : null,
+          onDelete: memory.state == MemoryState.active
+              ? () => _deleteMemory(memory)
+              : null,
           onLock: memory.state == MemoryState.superseded ||
                   memory.state == MemoryState.forgotten
               ? null
@@ -383,12 +386,22 @@ class _MemoryInboxScreenState extends ConsumerState<MemoryInboxScreen> {
     );
   }
 
+  Future<void> _deleteMemory(LongTermMemory memory) async {
+    await _run(
+      () => ref.read(memoryInboxProvider.notifier).ignore({memory.id}),
+    );
+  }
+
   Future<void> _edit(LongTermMemory memory) async {
     final draft = await showDialog<_MemoryDraft>(
       context: context,
       builder: (_) => _MemoryEditorDialog(
         title: AppLocalizations.of(context).memoryEdit,
         memory: memory,
+        onDelete: memory.state == MemoryState.active ||
+                memory.state == MemoryState.candidate
+            ? () => _deleteMemory(memory)
+            : null,
       ),
     );
     if (draft == null) return;
@@ -493,6 +506,7 @@ class _MemoryItem extends StatelessWidget {
     required this.onApprove,
     required this.onEdit,
     required this.onIgnore,
+    required this.onDelete,
     required this.onLock,
     required this.onSource,
   });
@@ -505,6 +519,7 @@ class _MemoryItem extends StatelessWidget {
   final VoidCallback? onApprove;
   final VoidCallback? onEdit;
   final VoidCallback? onIgnore;
+  final VoidCallback? onDelete;
   final VoidCallback? onLock;
   final VoidCallback? onSource;
 
@@ -647,6 +662,13 @@ class _MemoryItem extends StatelessWidget {
                     onPressed: onIgnore,
                     icon: const Icon(Icons.visibility_off_outlined),
                   ),
+                if (onDelete != null)
+                  IconButton(
+                    key: Key('memory-delete-${memory.id}'),
+                    tooltip: l10n.delete,
+                    onPressed: onDelete,
+                    icon: const Icon(Icons.delete_outline),
+                  ),
               ],
             ),
           ],
@@ -680,12 +702,14 @@ class _MemoryEditorDialog extends StatefulWidget {
     this.memory,
     this.chats = const [],
     this.initialContent,
+    this.onDelete,
   });
 
   final String title;
   final LongTermMemory? memory;
   final List<Chat> chats;
   final String? initialContent;
+  final Future<void> Function()? onDelete;
 
   @override
   State<_MemoryEditorDialog> createState() => _MemoryEditorDialogState();
@@ -814,6 +838,19 @@ class _MemoryEditorDialogState extends State<_MemoryEditorDialog> {
         ),
       ),
       actions: [
+        if (widget.onDelete != null)
+          TextButton.icon(
+            key: const Key('memory-editor-delete'),
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error,
+            ),
+            onPressed: () async {
+              Navigator.pop(context);
+              await widget.onDelete!.call();
+            },
+            icon: const Icon(Icons.delete_outline, size: 18),
+            label: Text(l10n.delete),
+          ),
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: Text(l10n.cancel),

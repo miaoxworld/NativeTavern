@@ -211,7 +211,10 @@ class ImageGenSettingsScreen extends ConsumerWidget {
                       .name,
                 ),
                 trailing: DropdownButton<String>(
-                  value: settings.defaultSampler,
+                  value: ImageGenSampler.samplers
+                          .any((s) => s.id == settings.defaultSampler)
+                      ? settings.defaultSampler
+                      : ImageGenSampler.samplers.first.id,
                   onChanged: settings.enabled
                       ? (value) {
                           if (value != null) {
@@ -355,7 +358,10 @@ class ImageGenSettingsScreen extends ConsumerWidget {
                       ? AppLocalizations.of(context)!.qualityHighDescription
                       : AppLocalizations.of(context)!.qualityAutoDescription),
                   trailing: DropdownButton<String>(
-                    value: settings.openaiQuality,
+                    value: const ['standard', 'hd']
+                            .contains(settings.openaiQuality)
+                        ? settings.openaiQuality
+                        : 'standard',
                     onChanged: settings.enabled
                         ? (value) {
                             if (value != null) {

@@ -159,7 +159,10 @@ class STTSettingsScreen extends ConsumerWidget {
                       settings.language,
                 ),
                 trailing: DropdownButton<String>(
-                  value: settings.language,
+                  value: STTLanguage.supportedLanguages
+                          .any((l) => l.code == settings.language)
+                      ? settings.language
+                      : STTLanguage.supportedLanguages.first.code,
                   onChanged: settings.enabled
                       ? (language) {
                           if (language != null) {

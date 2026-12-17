@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
+import 'package:native_tavern/data/models/chat.dart';
 import 'package:native_tavern/data/models/world_info.dart';
 import 'package:native_tavern/data/repositories/world_info_repository.dart';
 import 'package:native_tavern/domain/models/built_in_tool.dart';
@@ -10,6 +11,23 @@ import 'package:native_tavern/domain/services/capability_registry.dart';
 import 'package:native_tavern/domain/services/image_generation_service.dart';
 import 'package:native_tavern/domain/services/tool_calling/tool_execution_audit_service.dart';
 import 'package:native_tavern/domain/services/variables_service.dart';
+
+/// Optional side-channel wrapper allowing a built-in tool executor to return
+/// both a JSON-safe LLM payload and local chat attachments (e.g. generated images)
+/// without leaking filesystem paths into the LLM tool result JSON.
+final class BuiltInToolExecutionOutput {
+  const BuiltInToolExecutionOutput({
+    required this.payload,
+    this.attachments = const [],
+  });
+
+  final Object? payload;
+  final List<ChatAttachment> attachments;
+}
+
+typedef ToolGeneratedImagePersister = Future<List<ChatAttachment>> Function(
+  ImageGenResult result,
+);
 
 abstract class BuiltInToolExecutor {
   BuiltInToolDescriptor get descriptor;
@@ -43,10 +61,14 @@ final class BuiltInToolRegistry {
     required ToolImageGenerator imageGenerator,
     required ToolVariableReader variableReader,
     required ToolWorldInfoSource worldInfoSource,
+    ToolGeneratedImagePersister? imagePersister,
     math.Random? random,
   }) {
     return BuiltInToolRegistry([
-      GenerateImageToolExecutor(imageGenerator),
+      GenerateImageToolExecutor(
+        imageGenerator,
+        imagePersister: imagePersister,
+      ),
       RollDiceToolExecutor(random: random),
       ReadVariableToolExecutor(variableReader),
       SearchWorldInfoToolExecutor(worldInfoSource),
@@ -275,8 +297,17 @@ final class BuiltInToolExecutionService {
         }
       }
 
-      final output = await plan._executor.execute(plan._arguments, context);
+      final rawOutput = await plan._executor.execute(plan._arguments, context);
       context.cancellationToken.throwIfCancelled();
+      final Object? output;
+      final List<ChatAttachment> attachments;
+      if (rawOutput is BuiltInToolExecutionOutput) {
+        output = rawOutput.payload;
+        attachments = rawOutput.attachments;
+      } else {
+        output = rawOutput;
+        attachments = const [];
+      }
       return _finish(
         preview: preview,
         descriptor: descriptor,
@@ -286,6 +317,7 @@ final class BuiltInToolExecutionService {
         outcome: ToolExecutionOutcome.succeeded,
         status: ToolResultStatus.succeeded,
         output: output,
+        attachments: attachments,
       );
     } on ToolProtocolException catch (error) {
       final cancelled = error.code == 'cancelled';
@@ -341,6 +373,7 @@ final class BuiltInToolExecutionService {
     required ToolExecutionOutcome outcome,
     required ToolResultStatus status,
     Object? output,
+    List<ChatAttachment> attachments = const [],
     String? errorCode,
     String? errorMessage,
   }) async {
@@ -379,6 +412,7 @@ final class BuiltInToolExecutionService {
       toolName: preview.toolName,
       output: resultOutput,
       status: status,
+      attachments: errorCode == null ? attachments : const [],
     );
   }
 }
@@ -425,8 +459,12 @@ final class ImageGenerationServiceToolImageGenerator
 final class GenerateImageToolExecutor extends BuiltInToolExecutor {
   static const toolName = 'generate_image';
   final ToolImageGenerator _generator;
+  final ToolGeneratedImagePersister? _imagePersister;
 
-  GenerateImageToolExecutor(this._generator);
+  GenerateImageToolExecutor(
+    this._generator, {
+    ToolGeneratedImagePersister? imagePersister,
+  }) : _imagePersister = imagePersister;
 
   @override
   BuiltInToolDescriptor get descriptor => BuiltInToolDescriptor(
@@ -566,11 +604,15 @@ final class GenerateImageToolExecutor extends BuiltInToolExecutor {
         'The image provider returned no image.',
       );
     }
-    return {
+    final attachments = _imagePersister == null
+        ? const <ChatAttachment>[]
+        : await _imagePersister(result);
+    final payload = {
       'generated': true,
       'image_count': result.images.length + result.imageUrls.length,
       'embedded_image_count': result.images.length,
       'remote_image_count': result.imageUrls.length,
+      'attached_to_message': attachments.isNotEmpty,
       'total_bytes': result.images.fold<int>(
         0,
         (total, image) => total + image.length,
@@ -578,6 +620,13 @@ final class GenerateImageToolExecutor extends BuiltInToolExecutor {
       'seed': result.seed,
       'format': result.format,
     };
+    if (attachments.isEmpty) {
+      return payload;
+    }
+    return BuiltInToolExecutionOutput(
+      payload: payload,
+      attachments: attachments,
+    );
   }
 }
 

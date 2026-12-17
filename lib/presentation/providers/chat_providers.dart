@@ -13,6 +13,7 @@ import 'package:native_tavern/data/models/data_bank_context.dart';
 import 'package:native_tavern/data/models/group.dart';
 import 'package:native_tavern/data/models/persona.dart';
 import 'package:native_tavern/data/models/prompt_manager.dart';
+import 'package:native_tavern/data/models/regex_script.dart';
 import 'package:native_tavern/data/models/world_info.dart';
 import 'package:native_tavern/data/repositories/chat_repository.dart';
 import 'package:native_tavern/data/repositories/character_repository.dart';
@@ -21,6 +22,7 @@ import 'package:native_tavern/data/repositories/persona_repository.dart';
 import 'package:native_tavern/domain/models/tool_calling.dart';
 import 'package:native_tavern/domain/services/llm_service.dart';
 import 'package:native_tavern/domain/services/macro_service.dart';
+import 'package:native_tavern/domain/services/regex_service.dart';
 import 'package:native_tavern/domain/services/chat_summarization_service.dart';
 import 'package:native_tavern/domain/services/chat_generation_pipeline.dart';
 import 'package:native_tavern/l10n/generated/app_localizations.dart';
@@ -32,6 +34,7 @@ import 'package:native_tavern/presentation/providers/story_providers.dart';
 import 'package:native_tavern/presentation/providers/locale_provider.dart';
 import 'package:native_tavern/presentation/providers/moment_providers.dart';
 import 'package:native_tavern/presentation/providers/persona_providers.dart';
+import 'package:native_tavern/presentation/providers/regex_providers.dart';
 import 'package:native_tavern/presentation/providers/story_timeline_providers.dart';
 import 'package:native_tavern/presentation/providers/prompt_manager_providers.dart';
 import 'package:native_tavern/presentation/providers/settings_providers.dart';
@@ -323,10 +326,59 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
     final last = messages.last;
     if (last.role != MessageRole.assistant ||
         last.content.isNotEmpty ||
+        last.attachments.isNotEmpty ||
         last.swipes.any((swipe) => swipe.isNotEmpty)) {
       return;
     }
     state = state.copyWith(messages: messages.sublist(0, messages.length - 1));
+  }
+
+  /// Apply enabled global & character regex scripts to [input].
+  String _applyRegexScripts(
+    String input,
+    RegexPlacement placement, {
+    String? characterId,
+    String? characterName,
+    String? userName,
+    bool isMarkdown = false,
+    bool isPrompt = false,
+    bool isEdit = false,
+    int? depth,
+  }) {
+    if (input.isEmpty) return input;
+    try {
+      final settings = _ref.read(regexSettingsProvider);
+      if (!settings.enabled) return input;
+      if (placement == RegexPlacement.userInput && !settings.applyToUserInput) {
+        return input;
+      }
+      if (placement == RegexPlacement.aiOutput && !settings.applyToAiOutput) {
+        return input;
+      }
+
+      final scripts = <RegexScript>[
+        ..._ref.read(globalRegexScriptsProvider),
+      ];
+      final targetCharId = characterId ?? state.character?.id;
+      if (targetCharId != null) {
+        scripts.addAll(_ref.read(characterRegexScriptsProvider(targetCharId)));
+      }
+      if (scripts.isEmpty) return input;
+
+      return _ref.read(regexServiceProvider).getRegexedString(
+            input,
+            placement,
+            scripts,
+            characterName: characterName ?? state.character?.name,
+            userName: userName,
+            isMarkdown: isMarkdown,
+            isPrompt: isPrompt,
+            isEdit: isEdit,
+            depth: depth,
+          );
+    } catch (_) {
+      return input;
+    }
   }
 
   Future<LLMResponse?> _generateWithTools(
@@ -357,6 +409,7 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
       return LLMResponse(
         content: result.content,
         reasoning: result.reasoning,
+        attachments: result.attachments,
       );
     } on ToolProtocolException catch (error) {
       if (error.code == 'cancelled') {
@@ -384,6 +437,9 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
           reasoning: toolResponse.reasoning,
           isReasoningChunk: true,
         );
+      }
+      if (toolResponse.attachments.isNotEmpty) {
+        yield LLMStreamChunk(attachments: toolResponse.attachments);
       }
       if (toolResponse.content.isNotEmpty) {
         yield LLMStreamChunk(content: toolResponse.content);
@@ -444,6 +500,7 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
         return LLMResponse(
           content: prefill + response.content,
           reasoning: response.reasoning,
+          attachments: response.attachments,
         );
       }
       return await session.generate(context, (request) async {
@@ -459,6 +516,7 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
         return LLMResponse(
           content: prefill + response.content,
           reasoning: response.reasoning,
+          attachments: response.attachments,
         );
       });
     } finally {
@@ -922,14 +980,24 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
 
     if (state.character == null) return;
 
+    final activePersona = await _resolvePersona();
+    final processedUserContent = _applyRegexScripts(
+      content,
+      RegexPlacement.userInput,
+      characterId: state.character!.id,
+      characterName: state.character!.name,
+      userName: activePersona?.name,
+      depth: 0,
+    );
+
     // Add user message
     final userMessage = ChatMessage(
       id: _generateId(),
       chatId: state.chat!.id,
       role: MessageRole.user,
-      content: content,
+      content: processedUserContent,
       timestamp: DateTime.now(),
-      swipes: [content],
+      swipes: [processedUserContent],
       currentSwipeIndex: 0,
       attachments: attachments,
     );
@@ -967,6 +1035,7 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
 
       String finalContent;
       String? finalReasoning;
+      final generatedAttachments = <ChatAttachment>[];
 
       if (config.streamEnabled) {
         // Stream the response with reasoning support
@@ -975,6 +1044,9 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
         await for (final chunk in _generateStreamWithPrefill(context, config)) {
           if (chunk.isReasoningChunk && chunk.reasoning != null) {
             reasoningBuffer.write(chunk.reasoning);
+          }
+          if (chunk.attachments.isNotEmpty) {
+            generatedAttachments.addAll(chunk.attachments);
           }
           if (chunk.content != null) {
             contentBuffer.write(chunk.content);
@@ -987,6 +1059,7 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
             reasoningSwipes: reasoningBuffer.isNotEmpty
                 ? [reasoningBuffer.toString()]
                 : null,
+            attachments: List<ChatAttachment>.unmodifiable(generatedAttachments),
           );
 
           final updatedMessages = List<ChatMessage>.from(state.messages);
@@ -1001,16 +1074,29 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
         final response = await _generateWithPrefill(context, config);
         finalContent = response.content;
         finalReasoning = response.reasoning;
+        if (response.attachments.isNotEmpty) {
+          generatedAttachments.addAll(response.attachments);
+        }
 
         // Update the message with final content
         final updatedMessage = assistantMessage.copyWith(
           content: finalContent,
           swipes: [finalContent],
+          attachments: List<ChatAttachment>.unmodifiable(generatedAttachments),
         );
         final updatedMessages = List<ChatMessage>.from(state.messages);
         updatedMessages[updatedMessages.length - 1] = updatedMessage;
         state = state.copyWith(messages: updatedMessages);
       }
+
+      finalContent = _applyRegexScripts(
+        finalContent,
+        RegexPlacement.aiOutput,
+        characterId: state.character!.id,
+        characterName: state.character!.name,
+        userName: activePersona?.name,
+        depth: 0,
+      );
 
       // Save the final message
       final finalMessage = assistantMessage.copyWith(
@@ -1018,7 +1104,11 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
         swipes: [finalContent],
         reasoning: finalReasoning,
         reasoningSwipes: finalReasoning != null ? [finalReasoning] : null,
+        attachments: List<ChatAttachment>.unmodifiable(generatedAttachments),
       );
+      final finalizedMessages = List<ChatMessage>.from(state.messages);
+      finalizedMessages[finalizedMessages.length - 1] = finalMessage;
+      state = state.copyWith(messages: finalizedMessages);
       await _chatRepository.addMessage(finalMessage);
 
       state = state.copyWith(isGenerating: false);
@@ -1059,6 +1149,7 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
 
       String finalContent;
       String? finalReasoning;
+      final generatedAttachments = <ChatAttachment>[];
 
       if (config.streamEnabled) {
         // Streaming mode
@@ -1072,6 +1163,9 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
 
           if (chunk.isReasoningChunk && chunk.reasoning != null) {
             reasoningBuffer.write(chunk.reasoning);
+          }
+          if (chunk.attachments.isNotEmpty) {
+            generatedAttachments.addAll(chunk.attachments);
           }
           if (chunk.content != null) {
             contentBuffer.write(chunk.content);
@@ -1104,6 +1198,10 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
                 reasoningBuffer.isNotEmpty ? reasoningBuffer.toString() : null,
             reasoningSwipes:
                 newReasoningSwipes.isNotEmpty ? newReasoningSwipes : null,
+            attachments: [
+              ...lastMessage.attachments,
+              ...generatedAttachments,
+            ],
             metadata: responseMetadata,
           );
 
@@ -1119,7 +1217,20 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
         final response = await _generateWithPrefill(context, config);
         finalContent = response.content;
         finalReasoning = response.reasoning;
+        if (response.attachments.isNotEmpty) {
+          generatedAttachments.addAll(response.attachments);
+        }
       }
+
+      final activePersona = await _resolvePersona();
+      finalContent = _applyRegexScripts(
+        finalContent,
+        RegexPlacement.aiOutput,
+        characterId: lastMessage.characterId ?? state.character?.id,
+        characterName: lastMessage.characterName ?? state.character?.name,
+        userName: activePersona?.name,
+        depth: 0,
+      );
 
       // Save the updated message
       final newSwipes = List<String>.from(lastMessage.swipes);
@@ -1143,8 +1254,15 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
         reasoning: finalReasoning,
         reasoningSwipes:
             newReasoningSwipes.isNotEmpty ? newReasoningSwipes : null,
+        attachments: [
+          ...lastMessage.attachments,
+          ...generatedAttachments,
+        ],
         metadata: responseMetadata,
       );
+      final finalizedMessages = List<ChatMessage>.from(state.messages);
+      finalizedMessages[finalizedMessages.length - 1] = finalMessage;
+      state = state.copyWith(messages: finalizedMessages);
       await _chatRepository.updateMessage(finalMessage);
 
       state = state.copyWith(isGenerating: false);
@@ -1223,11 +1341,24 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
     if (messageIndex < 0) return;
 
     final message = state.messages[messageIndex];
+    final activePersona = await _resolvePersona();
+    final placement = message.role == MessageRole.user
+        ? RegexPlacement.userInput
+        : RegexPlacement.aiOutput;
+    final processedContent = _applyRegexScripts(
+      newContent,
+      placement,
+      characterId: message.characterId ?? state.character?.id,
+      characterName: message.characterName ?? state.character?.name,
+      userName: activePersona?.name,
+      isEdit: true,
+      depth: state.messages.length - 1 - messageIndex,
+    );
     final updatedSwipes = List<String>.from(message.swipes);
-    updatedSwipes[message.currentSwipeIndex] = newContent;
+    updatedSwipes[message.currentSwipeIndex] = processedContent;
 
     final updatedMessage = message.copyWith(
-      content: newContent,
+      content: processedContent,
       swipes: updatedSwipes,
     );
 
@@ -1322,6 +1453,7 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
 
       String finalContent;
       String? finalReasoning;
+      final generatedAttachments = <ChatAttachment>[];
 
       if (config.streamEnabled) {
         // Streaming mode
@@ -1335,6 +1467,9 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
 
           if (chunk.isReasoningChunk && chunk.reasoning != null) {
             reasoningBuffer.write(chunk.reasoning);
+          }
+          if (chunk.attachments.isNotEmpty) {
+            generatedAttachments.addAll(chunk.attachments);
           }
           if (chunk.content != null) {
             contentBuffer.write(chunk.content);
@@ -1372,6 +1507,10 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
                 reasoningBuffer.isNotEmpty ? reasoningBuffer.toString() : null,
             reasoningSwipes:
                 newReasoningSwipes.isNotEmpty ? newReasoningSwipes : null,
+            attachments: [
+              ...message.attachments,
+              ...generatedAttachments,
+            ],
             metadata: responseMetadata,
           );
 
@@ -1387,7 +1526,20 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
         final response = await _generateWithPrefill(context, config);
         finalContent = response.content;
         finalReasoning = response.reasoning;
+        if (response.attachments.isNotEmpty) {
+          generatedAttachments.addAll(response.attachments);
+        }
       }
+
+      final activePersona = await _resolvePersona();
+      finalContent = _applyRegexScripts(
+        finalContent,
+        RegexPlacement.aiOutput,
+        characterId: message.characterId ?? state.character?.id,
+        characterName: message.characterName ?? state.character?.name,
+        userName: activePersona?.name,
+        depth: state.messages.length - 1 - messageIndex,
+      );
 
       // Save the updated message
       final newSwipes = List<String>.from(message.swipes);
@@ -1411,8 +1563,15 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
         reasoning: finalReasoning,
         reasoningSwipes:
             newReasoningSwipes.isNotEmpty ? newReasoningSwipes : null,
+        attachments: [
+          ...message.attachments,
+          ...generatedAttachments,
+        ],
         metadata: responseMetadata,
       );
+      final finalizedMessages = List<ChatMessage>.from(state.messages);
+      finalizedMessages[messageIndex] = finalMessage;
+      state = state.copyWith(messages: finalizedMessages);
       await _chatRepository.updateMessage(finalMessage);
 
       state = state.copyWith(isGenerating: false);
@@ -1557,6 +1716,7 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
 
       String finalContent;
       String? finalReasoning;
+      final generatedAttachments = <ChatAttachment>[];
 
       if (config.streamEnabled) {
         // Stream the response with reasoning support
@@ -1571,6 +1731,9 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
           if (chunk.isReasoningChunk && chunk.reasoning != null) {
             reasoningBuffer.write(chunk.reasoning);
           }
+          if (chunk.attachments.isNotEmpty) {
+            generatedAttachments.addAll(chunk.attachments);
+          }
           if (chunk.content != null) {
             contentBuffer.write(chunk.content);
           }
@@ -1582,6 +1745,7 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
             reasoningSwipes: reasoningBuffer.isNotEmpty
                 ? [reasoningBuffer.toString()]
                 : null,
+            attachments: List<ChatAttachment>.unmodifiable(generatedAttachments),
           );
 
           final updatedMessages = List<ChatMessage>.from(state.messages);
@@ -1596,16 +1760,30 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
         final response = await _generateWithPrefill(context, config);
         finalContent = response.content;
         finalReasoning = response.reasoning;
+        if (response.attachments.isNotEmpty) {
+          generatedAttachments.addAll(response.attachments);
+        }
 
         // Update the message with final content
         final updatedMessage = assistantMessage.copyWith(
           content: finalContent,
           swipes: [finalContent],
+          attachments: List<ChatAttachment>.unmodifiable(generatedAttachments),
         );
         final updatedMessages = List<ChatMessage>.from(state.messages);
         updatedMessages[updatedMessages.length - 1] = updatedMessage;
         state = state.copyWith(messages: updatedMessages);
       }
+
+      final activePersona = await _resolvePersona();
+      finalContent = _applyRegexScripts(
+        finalContent,
+        RegexPlacement.aiOutput,
+        characterId: state.character!.id,
+        characterName: state.character!.name,
+        userName: activePersona?.name,
+        depth: 0,
+      );
 
       // Save the final message
       final finalMessage = assistantMessage.copyWith(
@@ -1613,7 +1791,11 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
         swipes: [finalContent],
         reasoning: finalReasoning,
         reasoningSwipes: finalReasoning != null ? [finalReasoning] : null,
+        attachments: List<ChatAttachment>.unmodifiable(generatedAttachments),
       );
+      final finalizedMessages = List<ChatMessage>.from(state.messages);
+      finalizedMessages[finalizedMessages.length - 1] = finalMessage;
+      state = state.copyWith(messages: finalizedMessages);
       await _chatRepository.addMessage(finalMessage);
 
       state = state.copyWith(isGenerating: false);
@@ -1886,13 +2068,28 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
         if (personaMessage != null) messages.add(personaMessage);
       }
 
+      final promptPlacement = msg.role == MessageRole.user
+          ? RegexPlacement.userInput
+          : RegexPlacement.aiOutput;
+      final promptContent = _applyRegexScripts(
+        msg.content,
+        promptPlacement,
+        characterId: msg.characterId ?? character?.id,
+        characterName: msg.characterName ?? character?.name,
+        userName: persona?.name,
+        isPrompt: true,
+        depth: depthFromEnd,
+      );
+
       // Build message with attachments if present
       if (msg.hasAttachments && msg.role == MessageRole.user) {
-        messages.add(_buildMultimodalMessage(msg));
+        messages.add(
+          _buildMultimodalMessage(msg, contentOverride: promptContent),
+        );
       } else {
         messages.add({
           'role': msg.role == MessageRole.user ? 'user' : 'assistant',
-          'content': msg.content,
+          'content': promptContent,
         });
       }
     }
@@ -2478,13 +2675,28 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
         });
       }
 
+      final promptPlacement = msg.role == MessageRole.user
+          ? RegexPlacement.userInput
+          : RegexPlacement.aiOutput;
+      final promptContent = _applyRegexScripts(
+        msg.content,
+        promptPlacement,
+        characterId: msg.characterId ?? character?.id,
+        characterName: msg.characterName ?? character?.name,
+        userName: persona?.name,
+        isPrompt: true,
+        depth: depthFromEnd,
+      );
+
       // Build message with attachments if present
       if (msg.hasAttachments && msg.role == MessageRole.user) {
-        messages.add(_buildMultimodalMessage(msg));
+        messages.add(
+          _buildMultimodalMessage(msg, contentOverride: promptContent),
+        );
       } else {
         messages.add({
           'role': msg.role == MessageRole.user ? 'user' : 'assistant',
-          'content': msg.content,
+          'content': promptContent,
         });
       }
     }
@@ -2700,13 +2912,17 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
   }
 
   /// Build a multimodal message with text and images
-  Map<String, dynamic> _buildMultimodalMessage(ChatMessage msg) {
+  Map<String, dynamic> _buildMultimodalMessage(
+    ChatMessage msg, {
+    String? contentOverride,
+  }) {
     // Build content array with text and images
     final contentParts = <Map<String, dynamic>>[];
 
     // Add text content if present
-    if (msg.content.isNotEmpty) {
-      contentParts.add({'type': 'text', 'text': msg.content});
+    final textContent = contentOverride ?? msg.content;
+    if (textContent.isNotEmpty) {
+      contentParts.add({'type': 'text', 'text': textContent});
     }
 
     // Add image attachments as base64
@@ -3012,15 +3228,24 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
     if (state.chat == null || state.group == null) return;
     await _ensureAllMessagesLoaded();
     final turnStart = state.messages.length;
+    final activePersona = await _resolvePersona();
+    final processedContent = _applyRegexScripts(
+      content,
+      RegexPlacement.userInput,
+      characterId: state.character?.id,
+      characterName: state.character?.name,
+      userName: activePersona?.name,
+      depth: 0,
+    );
 
     // Add user message
     final userMessage = ChatMessage(
       id: _generateId(),
       chatId: state.chat!.id,
       role: MessageRole.user,
-      content: content,
+      content: processedContent,
       timestamp: DateTime.now(),
-      swipes: [content],
+      swipes: [processedContent],
       currentSwipeIndex: 0,
       attachments: attachments,
     );
@@ -3380,6 +3605,7 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
     try {
       String finalContent;
       String? finalReasoning;
+      final generatedAttachments = <ChatAttachment>[];
 
       if (config.streamEnabled) {
         final contentBuffer = StringBuffer();
@@ -3393,6 +3619,9 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
           if (chunk.isReasoningChunk && chunk.reasoning != null) {
             reasoningBuffer.write(chunk.reasoning);
           }
+          if (chunk.attachments.isNotEmpty) {
+            generatedAttachments.addAll(chunk.attachments);
+          }
           if (chunk.content != null) contentBuffer.write(chunk.content);
           _replaceMessage(
             assistantMessage.id,
@@ -3405,6 +3634,9 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
               reasoningSwipes: reasoningBuffer.isNotEmpty
                   ? [reasoningBuffer.toString()]
                   : null,
+              attachments: List<ChatAttachment>.unmodifiable(
+                generatedAttachments,
+              ),
             ),
           );
         }
@@ -3419,13 +3651,27 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
         );
         finalContent = response.content;
         finalReasoning = response.reasoning;
+        if (response.attachments.isNotEmpty) {
+          generatedAttachments.addAll(response.attachments);
+        }
       }
+
+      final activePersona = await _resolvePersona();
+      finalContent = _applyRegexScripts(
+        finalContent,
+        RegexPlacement.aiOutput,
+        characterId: assistantMessage.characterId ?? state.character?.id,
+        characterName: assistantMessage.characterName ?? state.character?.name,
+        userName: activePersona?.name,
+        depth: 0,
+      );
 
       final finalMessage = assistantMessage.copyWith(
         content: finalContent,
         swipes: [finalContent],
         reasoning: finalReasoning,
         reasoningSwipes: finalReasoning != null ? [finalReasoning] : null,
+        attachments: List<ChatAttachment>.unmodifiable(generatedAttachments),
       );
       _replaceMessage(assistantMessage.id, finalMessage);
       await _chatRepository.addMessage(finalMessage);

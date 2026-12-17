@@ -1,5 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:native_tavern/data/models/chat.dart';
 import 'package:native_tavern/data/models/world_info.dart';
+import 'package:native_tavern/data/repositories/chat_repository.dart';
 import 'package:native_tavern/domain/services/context_usage_service.dart';
 import 'package:native_tavern/domain/services/tokenizer_service.dart';
 import 'package:native_tavern/presentation/providers/chat_providers.dart';
@@ -23,12 +25,18 @@ List<WorldInfoEntry>? _cachedWorldInfoEntries;
 /// Cached detailed context usage to preserve value during generation
 ContextUsage? _cachedDetailedContextUsage;
 
+/// Cached full message list for context usage when chat is paged (>50 messages)
+String? _cachedUsageMessagesChatId;
+List<ChatMessage>? _cachedUsageMessages;
+
 /// Clear all context usage caches
 /// Call this when entering chat screen to ensure fresh calculation
 void clearContextUsageCache() {
   _cachedContextUsage = null;
   _cachedWorldInfoEntries = null;
   _cachedDetailedContextUsage = null;
+  _cachedUsageMessagesChatId = null;
+  _cachedUsageMessages = null;
 }
 
 /// Refresh context usage providers
@@ -37,9 +45,42 @@ void refreshContextUsageProviders(WidgetRef ref) {
   // Clear caches first
   clearContextUsageCache();
   // Invalidate the providers to trigger recalculation
+  ref.invalidate(chatMessagesForContextUsageProvider);
   ref.invalidate(matchedWorldInfoEntriesProvider);
   ref.invalidate(detailedContextUsageProvider);
 }
+
+/// Full list of messages for the active chat so context usage and world info
+/// matching never freeze at the 50-message UI page boundary.
+final chatMessagesForContextUsageProvider =
+    FutureProvider<List<ChatMessage>>((ref) async {
+  final chatState = ref.watch(activeChatProvider);
+  final chatId = chatState.chat?.id;
+  if (chatId == null) {
+    _cachedUsageMessagesChatId = null;
+    _cachedUsageMessages = null;
+    return const [];
+  }
+
+  if (chatState.isGenerating) {
+    if (_cachedUsageMessagesChatId == chatId && _cachedUsageMessages != null) {
+      return _cachedUsageMessages!;
+    }
+    return chatState.messages;
+  }
+
+  if (!chatState.hasOlderMessages) {
+    _cachedUsageMessagesChatId = chatId;
+    _cachedUsageMessages = chatState.messages;
+    return chatState.messages;
+  }
+
+  final chatRepo = ref.watch(chatRepositoryProvider);
+  final allMessages = await chatRepo.getMessages(chatId);
+  _cachedUsageMessagesChatId = chatId;
+  _cachedUsageMessages = allMessages;
+  return allMessages;
+});
 
 /// Provider for matched world info entries in current chat
 /// This calculates which world info entries would be included in the context
@@ -67,7 +108,7 @@ final matchedWorldInfoEntriesProvider = FutureProvider<List<WorldInfoEntry>>((re
   }
 
   final character = chatState.character!;
-  final messages = chatState.messages;
+  final messages = await ref.watch(chatMessagesForContextUsageProvider.future);
 
   // Build context text from messages for keyword matching
   final contextText = messages.map((m) => m.content).join('\n');
@@ -119,6 +160,7 @@ final contextUsageProvider = Provider<ContextUsage?>((ref) {
   final service = ref.watch(contextUsageServiceProvider);
   // Watch matched world info (async value)
   final worldInfoAsync = ref.watch(matchedWorldInfoEntriesProvider);
+  final allMessagesAsync = ref.watch(chatMessagesForContextUsageProvider);
 
   if (chatState.chat == null) {
     _cachedContextUsage = null;
@@ -127,12 +169,17 @@ final contextUsageProvider = Provider<ContextUsage?>((ref) {
 
   final persona = activePersona.valueOrNull;
   final worldInfoEntries = worldInfoAsync.valueOrNull ?? [];
+  final messages = allMessagesAsync.valueOrNull ??
+      (_cachedUsageMessagesChatId == chatState.chat!.id
+          ? _cachedUsageMessages
+          : null) ??
+      chatState.messages;
 
   final usage = service.quickEstimate(
     chat: chatState.chat,
     character: chatState.character,
     persona: persona,
-    messages: chatState.messages,
+    messages: messages,
     maxContext: llmConfig.contextLength,
     enabledSections: promptConfig.enabledSections,
     worldInfoEntries: worldInfoEntries,
@@ -159,6 +206,7 @@ final detailedContextUsageProvider = FutureProvider<ContextUsage?>((ref) async {
   final promptConfig = ref.watch(promptManagerProvider);
   final service = ref.watch(contextUsageServiceProvider);
   final worldInfoEntries = await ref.watch(matchedWorldInfoEntriesProvider.future);
+  final messages = await ref.watch(chatMessagesForContextUsageProvider.future);
 
   if (chatState.chat == null) {
     _cachedDetailedContextUsage = null;
@@ -169,7 +217,7 @@ final detailedContextUsageProvider = FutureProvider<ContextUsage?>((ref) async {
     chat: chatState.chat,
     character: chatState.character,
     persona: activePersona,
-    messages: chatState.messages,
+    messages: messages,
     maxContext: llmConfig.contextLength,
     enabledSections: promptConfig.enabledSections,
     worldInfoEntries: worldInfoEntries,

@@ -475,9 +475,20 @@ class _ApiKeyTileState extends ConsumerState<_ApiKeyTile> {
                 ? '••••••••${config.apiKey.length > 8 ? config.apiKey.substring(config.apiKey.length - 4) : ''}'
                 : config.apiKey,
       ),
-      trailing: IconButton(
-        icon: Icon(_obscureText ? Icons.visibility : Icons.visibility_off),
-        onPressed: () => setState(() => _obscureText = !_obscureText),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (config.apiKey.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.copy, size: 20),
+              tooltip: AppLocalizations.of(context)!.copy,
+              onPressed: () => _copyToClipboard(context, config.apiKey),
+            ),
+          IconButton(
+            icon: Icon(_obscureText ? Icons.visibility : Icons.visibility_off),
+            onPressed: () => setState(() => _obscureText = !_obscureText),
+          ),
+        ],
       ),
       onTap: () => _showApiKeyDialog(context, ref, config),
       onLongPress: config.apiKey.isNotEmpty
@@ -499,35 +510,58 @@ class _ApiKeyTileState extends ConsumerState<_ApiKeyTile> {
   void _showApiKeyDialog(
       BuildContext context, WidgetRef ref, LLMConfig config) {
     final controller = TextEditingController(text: config.apiKey);
+    var obscure = true;
 
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(AppLocalizations.of(context)!.apiKey),
-        content: TextField(
-          controller: controller,
-          decoration: InputDecoration(
-            labelText: AppLocalizations.of(context)!.enterApiKey,
-            hintText: 'sk-...',
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: Text(AppLocalizations.of(context)!.apiKey),
+          content: TextField(
+            controller: controller,
+            decoration: InputDecoration(
+              labelText: AppLocalizations.of(context)!.enterApiKey,
+              hintText: 'sk-...',
+              suffixIcon: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    icon: Icon(
+                      obscure ? Icons.visibility : Icons.visibility_off,
+                    ),
+                    onPressed: () => setDialogState(() => obscure = !obscure),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.copy, size: 20),
+                    tooltip: AppLocalizations.of(context)!.copy,
+                    onPressed: () {
+                      if (controller.text.isNotEmpty) {
+                        _copyToClipboard(context, controller.text);
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ),
+            obscureText: obscure,
+            autofocus: true,
           ),
-          obscureText: true,
-          autofocus: true,
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(AppLocalizations.of(context)!.cancel),
+            ),
+            TextButton(
+              onPressed: () {
+                ref
+                    .read(llmConfigProvider.notifier)
+                    .updateApiKey(controller.text);
+                Navigator.pop(dialogContext);
+              },
+              child: Text(AppLocalizations.of(context)!.save),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(AppLocalizations.of(context)!.cancel),
-          ),
-          TextButton(
-            onPressed: () {
-              ref
-                  .read(llmConfigProvider.notifier)
-                  .updateApiKey(controller.text);
-              Navigator.pop(context);
-            },
-            child: Text(AppLocalizations.of(context)!.save),
-          ),
-        ],
       ),
     );
   }
@@ -1174,6 +1208,7 @@ class _ReasoningEffortTile extends ConsumerWidget {
   const _ReasoningEffortTile();
 
   Map<String, String> _labels(AppLocalizations l10n) => {
+        ReasoningEffort.off: l10n.off,
         ReasoningEffort.auto: l10n.effortAuto,
         ReasoningEffort.min: l10n.effortMin,
         ReasoningEffort.low: l10n.effortLow,

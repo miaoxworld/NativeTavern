@@ -12,6 +12,7 @@ import 'package:native_tavern/data/models/character.dart';
 import 'package:native_tavern/data/models/chat.dart';
 import 'package:native_tavern/data/models/chat_background.dart';
 import 'package:native_tavern/data/models/live2d.dart';
+import 'package:native_tavern/data/models/regex_script.dart';
 import 'package:native_tavern/data/models/rpg/rpg.dart';
 import 'package:native_tavern/core/flags/rpg_product_ui.dart';
 import 'package:native_tavern/core/utils/share_utils.dart';
@@ -28,8 +29,10 @@ import 'package:native_tavern/presentation/providers/background_providers.dart';
 import 'package:native_tavern/presentation/providers/chat_providers.dart';
 import 'package:native_tavern/presentation/providers/chat_extension_providers.dart';
 import 'package:native_tavern/presentation/providers/character_providers.dart';
+import 'package:native_tavern/presentation/providers/macro_providers.dart';
 import 'package:native_tavern/presentation/providers/persona_providers.dart';
 import 'package:native_tavern/presentation/providers/quick_reply_providers.dart';
+import 'package:native_tavern/presentation/providers/regex_providers.dart';
 import 'package:native_tavern/presentation/providers/rpg_chat_providers.dart';
 import 'package:native_tavern/presentation/providers/settings_providers.dart';
 import 'package:native_tavern/presentation/providers/story_providers.dart';
@@ -1987,6 +1990,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           final layoutMode = ref.watch(
             appSettingsProvider.select((s) => s.chatLayoutMode),
           );
+          final messageCharacter = chatState.characterForMessage(message);
+          final displayContent = _applyDisplayRegex(
+            message,
+            character: messageCharacter,
+            depth: chatState.messages.length - 1 - actualIndex,
+          );
 
           return _MessageBubble(
             key: _messageKeys.putIfAbsent(
@@ -1994,10 +2003,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               () => GlobalKey<_MessageBubbleState>(),
             ),
             message: message,
+            displayContent: displayContent,
             messageIndex:
                 actualIndex, // Use actual index for bookmarks and other features
             chatId: widget.chatId,
-            character: chatState.characterForMessage(message),
+            character: messageCharacter,
             isGenerating: chatState.generatingMessageIds.contains(message.id) ||
                 (isLast &&
                     message.role == MessageRole.assistant &&
@@ -2279,6 +2289,47 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
+  String _applyDisplayRegex(
+    ChatMessage message, {
+    required Character? character,
+    required int depth,
+  }) {
+    if (message.content.isEmpty) return message.content;
+    try {
+      final settings = ref.watch(regexSettingsProvider);
+      if (!settings.enabled) return message.content;
+      final placement = message.role == MessageRole.user
+          ? RegexPlacement.userInput
+          : RegexPlacement.aiOutput;
+      if (placement == RegexPlacement.userInput && !settings.applyToUserInput) {
+        return message.content;
+      }
+      if (placement == RegexPlacement.aiOutput && !settings.applyToAiOutput) {
+        return message.content;
+      }
+      final scripts = <RegexScript>[
+        ...ref.watch(globalRegexScriptsProvider),
+      ];
+      final charId = character?.id;
+      if (charId != null) {
+        scripts.addAll(ref.watch(characterRegexScriptsProvider(charId)));
+      }
+      if (scripts.isEmpty) return message.content;
+      final persona = ref.watch(activePersonaProvider).valueOrNull;
+      return ref.read(regexServiceProvider).getRegexedString(
+            message.content,
+            placement,
+            scripts,
+            characterName: character?.name,
+            userName: persona?.name,
+            isMarkdown: true,
+            depth: depth,
+          );
+    } catch (_) {
+      return message.content;
+    }
+  }
+
   void _handleQuickReply(String message, bool autoSend) {
     final config = ref.read(llmConfigProvider);
 
@@ -2288,7 +2339,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       return;
     }
 
-    if (message.isEmpty) {
+    final expandedMessage = message.isEmpty
+        ? message
+        : ref.read(macroServiceProvider).process(message);
+
+    if (expandedMessage.isEmpty) {
       // Empty message means "continue" - just generate without user message
       _focusNode.unfocus(); // Hide keyboard
       ref.read(activeChatProvider.notifier).continueGeneration(config);
@@ -2296,11 +2351,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     } else if (autoSend) {
       // Auto-send: send the message immediately
       _focusNode.unfocus(); // Hide keyboard
-      ref.read(activeChatProvider.notifier).sendMessage(message, config);
+      ref
+          .read(activeChatProvider.notifier)
+          .sendMessage(expandedMessage, config);
       _scrollToBottom();
     } else {
       // Fill input field
-      _messageController.text = message;
+      _messageController.text = expandedMessage;
       _focusNode.requestFocus();
     }
   }
@@ -3215,6 +3272,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
 class _MessageBubble extends StatefulWidget {
   final ChatMessage message;
+  final String? displayContent;
   final int messageIndex;
   final String chatId;
   final Character? character;
@@ -3237,6 +3295,7 @@ class _MessageBubble extends StatefulWidget {
   const _MessageBubble({
     super.key,
     required this.message,
+    this.displayContent,
     required this.messageIndex,
     required this.chatId,
     required this.character,
@@ -3316,14 +3375,19 @@ class _MessageBubbleState extends State<_MessageBubble> {
                               if (!isUser && widget.message.hasReasoning)
                                 _buildReasoningSection(),
                               if (widget.isGenerating &&
-                                  widget.message.content.isEmpty)
+                                  widget.message.content.isEmpty &&
+                                  !widget.message.hasAttachments)
                                 const _TypingIndicator()
-                              else
+                              else if ((widget.displayContent ??
+                                      widget.message.content)
+                                  .isNotEmpty ||
+                                  !widget.message.hasAttachments)
                                 MessageContentWidget(
-                                  content: widget.message.content,
+                                  content: widget.displayContent ??
+                                      widget.message.content,
                                   textColor: isUser
-                                      ? Colors.white
-                                      : AppTheme.textPrimary,
+                                      ? Theme.of(context).colorScheme.onPrimary
+                                      : Theme.of(context).colorScheme.onSurface,
                                   selectable: true,
                                   onLongPress: () =>
                                       _showMessageOptions(context),
@@ -3386,22 +3450,44 @@ class _MessageBubbleState extends State<_MessageBubble> {
                     ),
                   ),
                 if (!isUser && !widget.isGenerating)
-                  ChatTTSMessageButton(
-                    text: widget.message.content,
-                    ownerId: widget.chatId,
-                    sourceId: widget.message.id,
-                    characterId:
-                        widget.message.characterId ?? widget.character?.id,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ChatTTSMessageButton(
+                        text: widget.message.content,
+                        ownerId: widget.chatId,
+                        sourceId: widget.message.id,
+                        characterId:
+                            widget.message.characterId ?? widget.character?.id,
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.more_horiz, size: 18),
+                        tooltip: AppLocalizations.of(context).moreOptions,
+                        onPressed: () => _showMessageOptions(context),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ],
                   ),
                 if (isUser && !_isEditing && !widget.isGenerating)
-                  IconButton(
-                    icon: const Icon(Icons.edit, size: 16),
-                    tooltip: AppLocalizations.of(context).edit,
-                    onPressed: () {
-                      _editController.text = widget.message.content;
-                      setState(() => _isEditing = true);
-                    },
-                    visualDensity: VisualDensity.compact,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.edit, size: 16),
+                        tooltip: AppLocalizations.of(context).edit,
+                        onPressed: () {
+                          _editController.text = widget.message.content;
+                          setState(() => _isEditing = true);
+                        },
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.more_horiz, size: 18),
+                        tooltip: AppLocalizations.of(context).moreOptions,
+                        onPressed: () => _showMessageOptions(context),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ],
                   ),
               ],
             ),
@@ -3425,19 +3511,22 @@ class _MessageBubbleState extends State<_MessageBubble> {
 
   BoxDecoration _buildMessageDecoration(bool isUser) {
     final isTransparent = widget.layoutMode == 'transparent';
+    final theme = Theme.of(context);
+    final userColor = theme.colorScheme.primary;
+    final assistantColor = theme.cardColor;
 
     if (isTransparent && widget.hasBackground) {
       // Transparent mode: very light background with blur effect
       return BoxDecoration(
         color: isUser
-            ? AppTheme.accentColor.withValues(alpha: 0.35)
+            ? userColor.withValues(alpha: 0.35)
             : Colors.black.withValues(alpha: 0.35),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
           color: widget.highlighted
-              ? Theme.of(context).colorScheme.tertiary
+              ? theme.colorScheme.tertiary
               : isUser
-                  ? AppTheme.accentColor.withValues(alpha: 0.5)
+                  ? userColor.withValues(alpha: 0.5)
                   : Colors.white.withValues(alpha: 0.3),
           width: widget.highlighted ? 3 : 1,
         ),
@@ -3455,15 +3544,15 @@ class _MessageBubbleState extends State<_MessageBubble> {
       return BoxDecoration(
         color: isUser
             ? (widget.hasBackground
-                ? AppTheme.accentColor.withValues(alpha: widget.bubbleOpacity)
-                : AppTheme.accentColor)
+                ? userColor.withValues(alpha: widget.bubbleOpacity)
+                : userColor)
             : (widget.hasBackground
-                ? AppTheme.darkCard.withValues(alpha: widget.bubbleOpacity)
-                : AppTheme.darkCard),
+                ? assistantColor.withValues(alpha: widget.bubbleOpacity)
+                : assistantColor),
         borderRadius: BorderRadius.circular(16),
         border: widget.highlighted
             ? Border.all(
-                color: Theme.of(context).colorScheme.tertiary,
+                color: theme.colorScheme.tertiary,
                 width: 3,
               )
             : null,

@@ -1,12 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:native_tavern/data/models/chat.dart';
 import 'package:native_tavern/domain/models/built_in_tool.dart';
 import 'package:native_tavern/domain/models/mcp.dart';
 import 'package:native_tavern/domain/models/tool_calling.dart';
 import 'package:native_tavern/domain/models/tool_generation.dart';
 import 'package:native_tavern/domain/services/capability_registry.dart';
+import 'package:native_tavern/domain/services/image_generation_service.dart';
 import 'package:native_tavern/domain/services/tool_calling/built_in_tool_service.dart';
 import 'package:native_tavern/domain/services/tool_calling/tool_generation_loop.dart';
 import 'package:native_tavern/presentation/providers/image_gen_providers.dart';
@@ -14,7 +19,10 @@ import 'package:native_tavern/presentation/providers/mcp_providers.dart';
 import 'package:native_tavern/presentation/providers/settings_providers.dart';
 import 'package:native_tavern/presentation/providers/variables_providers.dart';
 import 'package:native_tavern/presentation/providers/world_info_providers.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 
 final class ToolCallingSettingsController
     extends StateNotifier<ToolCallingSettings> {
@@ -62,11 +70,74 @@ final toolCallingSettingsProvider =
   return ToolCallingSettingsController(ref.watch(sharedPreferencesProvider));
 });
 
+Future<List<ChatAttachment>> persistToolGeneratedImages(
+  ImageGenResult result, {
+  Future<Directory> Function()? getDocumentsDirectory,
+  Dio? dio,
+}) async {
+  final docDir = await (getDocumentsDirectory ?? getApplicationDocumentsDirectory)();
+  final imagesDir = Directory(p.join(docDir.path, 'chat_images'));
+  if (!await imagesDir.exists()) {
+    await imagesDir.create(recursive: true);
+  }
+
+  final rawFormat = result.format.trim().toLowerCase();
+  final format = RegExp(r'^[a-z0-9]+$').hasMatch(rawFormat) ? rawFormat : 'png';
+  final mimeType = format == 'jpg' ? 'image/jpeg' : 'image/$format';
+  const uuid = Uuid();
+  final attachments = <ChatAttachment>[];
+
+  for (final imageBytes in result.images) {
+    if (imageBytes.isEmpty) continue;
+    final imageId = uuid.v4();
+    final filePath = p.join(imagesDir.path, '$imageId.$format');
+    await File(filePath).writeAsBytes(imageBytes);
+    attachments.add(
+      ChatAttachment(
+        id: imageId,
+        path: filePath,
+        mimeType: mimeType,
+        sizeBytes: imageBytes.length,
+      ),
+    );
+  }
+
+  if (attachments.isEmpty && result.imageUrls.isNotEmpty) {
+    final http = dio ?? Dio();
+    for (final url in result.imageUrls) {
+      try {
+        final response = await http.get<List<int>>(
+          url,
+          options: Options(responseType: ResponseType.bytes),
+        );
+        final bytes = response.data;
+        if (bytes == null || bytes.isEmpty) continue;
+        final imageId = uuid.v4();
+        final filePath = p.join(imagesDir.path, '$imageId.$format');
+        await File(filePath).writeAsBytes(bytes);
+        attachments.add(
+          ChatAttachment(
+            id: imageId,
+            path: filePath,
+            mimeType: mimeType,
+            sizeBytes: bytes.length,
+          ),
+        );
+      } catch (e) {
+        debugPrint('Failed to download generated tool image ($url): $e');
+      }
+    }
+  }
+
+  return attachments;
+}
+
 final builtInToolRegistryProvider = Provider<BuiltInToolRegistry>((ref) {
   return BuiltInToolRegistry.nativeTavern(
     imageGenerator: ImageGenerationServiceToolImageGenerator(
       ref.watch(imageGenServiceProvider),
     ),
+    imagePersister: persistToolGeneratedImages,
     variableReader: VariablesServiceToolVariableReader(
       ref.watch(variablesServiceProvider),
     ),

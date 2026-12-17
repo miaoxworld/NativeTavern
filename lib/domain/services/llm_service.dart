@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:developer' as developer;
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:native_tavern/data/models/chat.dart';
 import 'package:native_tavern/domain/models/tool_calling.dart';
 import 'package:native_tavern/domain/services/ai_data_sharing_consent_service.dart';
 import 'package:native_tavern/domain/services/context_window_service.dart';
@@ -30,10 +31,12 @@ enum LLMProvider {
 class LLMResponse {
   final String content;
   final String? reasoning;
+  final List<ChatAttachment> attachments;
 
   const LLMResponse({
     required this.content,
     this.reasoning,
+    this.attachments = const [],
   });
 
   bool get hasReasoning => reasoning != null && reasoning!.isNotEmpty;
@@ -44,11 +47,13 @@ class LLMStreamChunk {
   final String? content;
   final String? reasoning;
   final bool isReasoningChunk;
+  final List<ChatAttachment> attachments;
 
   const LLMStreamChunk({
     this.content,
     this.reasoning,
     this.isReasoningChunk = false,
+    this.attachments = const [],
   });
 }
 
@@ -237,6 +242,7 @@ class _GeminiJsonArrayObjectDecoder {
 
 /// Reasoning effort levels (aligned with SillyTavern's REASONING_EFFORT)
 class ReasoningEffort {
+  static const String off = 'off';
   static const String auto = 'auto';
   static const String min = 'min';
   static const String low = 'low';
@@ -244,7 +250,7 @@ class ReasoningEffort {
   static const String high = 'high';
   static const String max = 'max';
 
-  static const List<String> values = [auto, min, low, medium, high, max];
+  static const List<String> values = [off, auto, min, low, medium, high, max];
 }
 
 /// Canonical request-body keys for sampler parameters the user can include in
@@ -907,6 +913,35 @@ class LLMService {
         .hasMatch(model);
   }
 
+  /// Extract reasoning text from an OpenAI-compatible message or stream delta.
+  /// Supports `reasoning_content` (DeepSeek/Qwen/Moonshot/OpenAI), `reasoning`
+  /// and `reasoning_details` (OpenRouter), and `thought` (custom proxies).
+  static String? extractOpenAIReasoning(Map<String, dynamic>? payload) {
+    if (payload == null) return null;
+    for (final key in const ['reasoning_content', 'reasoning', 'thought']) {
+      final value = payload[key];
+      if (value is String && value.isNotEmpty) {
+        return value;
+      }
+    }
+    final details = payload['reasoning_details'];
+    if (details is List && details.isNotEmpty) {
+      final buffer = StringBuffer();
+      for (final item in details) {
+        if (item is Map) {
+          final text = item['text'] ?? item['summary'] ?? item['content'];
+          if (text is String && text.isNotEmpty) {
+            buffer.write(text);
+          }
+        }
+      }
+      if (buffer.isNotEmpty) {
+        return buffer.toString();
+      }
+    }
+    return null;
+  }
+
   /// Apply Claude extended/adaptive thinking based on reasoningEffort.
   /// Ported from SillyTavern's calculateClaudeBudgetTokens.
   void _applyClaudeThinking(
@@ -916,6 +951,10 @@ class LLMService {
   }) {
     final effort = config.reasoningEffort;
     if (effort == ReasoningEffort.auto) return;
+    if (effort == ReasoningEffort.off) {
+      requestData['thinking'] = {'type': 'disabled'};
+      return;
+    }
 
     // Thinking mode rejects assistant prefill: convert a trailing
     // assistant message to user (mirrors ST's fixThinkingPrefill)
@@ -998,6 +1037,22 @@ class LLMService {
 
     final model = config.model;
     final maxTokens = generationConfig['maxOutputTokens'] as int;
+    if (effort == ReasoningEffort.off) {
+      final thinkingConfig = <String, dynamic>{'includeThoughts': false};
+      if (RegExp(r'gemini-3[.\d]*-pro').hasMatch(model)) {
+        thinkingConfig['thinkingLevel'] = 'low';
+      } else if (RegExp(r'gemini-3[.\d]*-flash').hasMatch(model)) {
+        thinkingConfig['thinkingLevel'] = 'minimal';
+      } else if (model.contains('flash')) {
+        thinkingConfig['thinkingBudget'] = 0;
+      } else if (model.contains('pro')) {
+        thinkingConfig['thinkingBudget'] = 128;
+      } else {
+        return;
+      }
+      generationConfig['thinkingConfig'] = thinkingConfig;
+      return;
+    }
     final thinkingConfig = <String, dynamic>{'includeThoughts': true};
 
     // Gemini 3.x models use thinkingLevel strings
@@ -1113,6 +1168,34 @@ class LLMService {
   ) {
     final effort = config.reasoningEffort;
     if (effort == ReasoningEffort.auto) return;
+
+    if (effort == ReasoningEffort.off) {
+      if (config.provider == LLMProvider.openRouter) {
+        requestData['reasoning'] = {'effort': 'none', 'exclude': true};
+        return;
+      }
+      final lowerModel = config.model.toLowerCase();
+      if (config.provider == LLMProvider.qwen ||
+          config.provider == LLMProvider.siliconFlow ||
+          config.provider == LLMProvider.ollama ||
+          (config.provider == LLMProvider.openAICompatible &&
+              lowerModel.contains('qwen'))) {
+        requestData['enable_thinking'] = false;
+        return;
+      }
+      if (config.provider == LLMProvider.deepSeek ||
+          config.provider == LLMProvider.moonshot ||
+          config.provider == LLMProvider.zai ||
+          (config.provider == LLMProvider.openAICompatible &&
+              (lowerModel.contains('deepseek') ||
+                  lowerModel.contains('kimi') ||
+                  lowerModel.contains('glm')))) {
+        requestData['thinking'] = {'type': 'disabled'};
+        return;
+      }
+      requestData['reasoning_effort'] = 'none';
+      return;
+    }
 
     if (config.provider == LLMProvider.openRouter) {
       // OpenRouter uses a nested reasoning object with low/medium/high
@@ -2149,10 +2232,8 @@ class LLMService {
       final message = (choices[0] as Map<String, dynamic>)['message']
           as Map<String, dynamic>?;
       content = message?['content'] as String? ?? '';
-      // DeepSeek and some providers use reasoning_content for thinking
-      reasoning = message?['reasoning_content'] as String?;
-      // Also check for thought field (some providers)
-      reasoning ??= message?['thought'] as String?;
+      // DeepSeek/OpenRouter/OpenAI-compatible reasoning fields
+      reasoning = extractOpenAIReasoning(message);
       // Fallback: inline <think> tags in content (R1 via compatible endpoints)
       if (reasoning == null || reasoning.isEmpty) {
         final (extractedContent, extractedReasoning) =
@@ -2809,8 +2890,8 @@ class LLMService {
                       '═══════════════════════════════════════════════════════════════');
                 }
 
-                // Check for reasoning_content (OpenAI o1/o3 models)
-                final reasoningContent = delta?['reasoning_content'] as String?;
+                // Check for reasoning fields (OpenAI/DeepSeek/OpenRouter/etc.)
+                final reasoningContent = extractOpenAIReasoning(delta);
                 if (reasoningContent != null) {
                   _logStreamChunk(
                       config.provider.name, '[reasoning] $reasoningContent',

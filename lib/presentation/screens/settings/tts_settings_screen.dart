@@ -141,33 +141,42 @@ class TTSSettingsScreen extends ConsumerWidget {
             title: AppLocalizations.of(context).voice,
             children: [
               voicesAsync.when(
-                data: (voices) => ListTile(
-                  title: Text(AppLocalizations.of(context).voice),
-                  subtitle: Text(
-                    voices
-                        .firstWhere(
-                          (v) => v.id == settings.voiceId,
-                          orElse: () => voices.first,
-                        )
-                        .name,
-                  ),
-                  trailing: DropdownButton<String>(
-                    value: settings.voiceId ?? voices.first.id,
-                    onChanged: settings.enabled
-                        ? (value) {
-                            ref
-                                .read(ttsSettingsProvider.notifier)
-                                .setVoiceId(value);
-                          }
-                        : null,
-                    items: voices.map((voice) {
-                      return DropdownMenuItem(
-                        value: voice.id,
-                        child: Text(voice.name),
-                      );
-                    }).toList(),
-                  ),
-                ),
+                data: (voices) {
+                  if (voices.isEmpty) {
+                    return ListTile(
+                      title: Text(AppLocalizations.of(context).voice),
+                      subtitle: Text(AppLocalizations.of(context).notSet),
+                    );
+                  }
+                  final seenIds = <String>{};
+                  final uniqueVoices = voices
+                      .where((v) => seenIds.add(v.id))
+                      .toList(growable: false);
+                  final selectedVoice = uniqueVoices.firstWhere(
+                    (v) => v.id == settings.voiceId,
+                    orElse: () => uniqueVoices.first,
+                  );
+                  return ListTile(
+                    title: Text(AppLocalizations.of(context).voice),
+                    subtitle: Text(selectedVoice.name),
+                    trailing: DropdownButton<String>(
+                      value: selectedVoice.id,
+                      onChanged: settings.enabled
+                          ? (value) {
+                              ref
+                                  .read(ttsSettingsProvider.notifier)
+                                  .setVoiceId(value);
+                            }
+                          : null,
+                      items: uniqueVoices.map((voice) {
+                        return DropdownMenuItem(
+                          value: voice.id,
+                          child: Text(voice.name),
+                        );
+                      }).toList(),
+                    ),
+                  );
+                },
                 loading: () => ListTile(
                   title: Text(l10n.voice),
                   subtitle: Text(l10n.loadingVoices),

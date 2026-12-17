@@ -153,7 +153,10 @@ class TranslationSettingsScreen extends ConsumerWidget {
                   _translationLanguageName(settings.sourceLanguage, l10n),
                 ),
                 trailing: DropdownButton<String>(
-                  value: settings.sourceLanguage,
+                  value: TranslationLanguage.supportedLanguages
+                          .any((l) => l.code == settings.sourceLanguage)
+                      ? settings.sourceLanguage
+                      : TranslationLanguage.supportedLanguages.first.code,
                   onChanged: settings.enabled
                       ? (value) {
                           if (value != null) {
@@ -195,7 +198,10 @@ class TranslationSettingsScreen extends ConsumerWidget {
                   _translationLanguageName(settings.targetLanguage, l10n),
                 ),
                 trailing: DropdownButton<String>(
-                  value: settings.targetLanguage,
+                  value: TranslationLanguage.targetLanguages
+                          .any((l) => l.code == settings.targetLanguage)
+                      ? settings.targetLanguage
+                      : TranslationLanguage.targetLanguages.first.code,
                   onChanged: settings.enabled
                       ? (value) {
                           if (value != null) {

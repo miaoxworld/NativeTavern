@@ -1,3 +1,4 @@
+import 'package:native_tavern/data/models/chat.dart';
 import 'package:native_tavern/domain/models/built_in_tool.dart';
 
 enum ToolCallProgressStatus {
@@ -152,6 +153,7 @@ final class ToolGenerationResult {
     required this.callCount,
     required this.estimatedTokens,
     this.stopCode,
+    this.attachments = const [],
   });
 
   final String content;
@@ -160,4 +162,5 @@ final class ToolGenerationResult {
   final int callCount;
   final int estimatedTokens;
   final String? stopCode;
+  final List<ChatAttachment> attachments;
 }

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:native_tavern/data/models/chat.dart';
 import 'package:native_tavern/domain/models/built_in_tool.dart';
 import 'package:native_tavern/domain/models/mcp.dart';
 import 'package:native_tavern/domain/models/tool_calling.dart';
@@ -61,6 +62,7 @@ final class ToolGenerationLoop {
     cancellationToken.whenCancelled(localCancellation.cancel);
     final stopwatch = Stopwatch()..start();
     final continuation = <Map<String, dynamic>>[];
+    final generatedAttachments = <ChatAttachment>[];
     var callCount = 0;
     var toolRounds = 0;
     var estimatedTokens = 0;
@@ -99,6 +101,7 @@ final class ToolGenerationLoop {
             toolRounds: toolRounds,
             callCount: callCount,
             estimatedTokens: estimatedTokens,
+            attachments: generatedAttachments,
           );
         }
         if (!turn.assistant.hasToolCalls) {
@@ -108,6 +111,7 @@ final class ToolGenerationLoop {
             toolRounds: toolRounds,
             callCount: callCount,
             estimatedTokens: estimatedTokens,
+            attachments: List<ChatAttachment>.unmodifiable(generatedAttachments),
           );
         }
         if (toolRounds >= limits.maxToolRounds) {
@@ -126,6 +130,7 @@ final class ToolGenerationLoop {
             toolRounds: toolRounds,
             callCount: callCount,
             estimatedTokens: estimatedTokens,
+            attachments: generatedAttachments,
           );
         }
         if (callCount + turn.assistant.toolCalls.length > limits.maxCalls) {
@@ -144,6 +149,7 @@ final class ToolGenerationLoop {
             toolRounds: toolRounds,
             callCount: callCount,
             estimatedTokens: estimatedTokens,
+            attachments: generatedAttachments,
           );
         }
 
@@ -170,6 +176,9 @@ final class ToolGenerationLoop {
               localCancellation,
             );
             results.add(result);
+            if (result.attachments.isNotEmpty) {
+              generatedAttachments.addAll(result.attachments);
+            }
             estimatedTokens += _tokenizer.estimateTokenCount(
               toolOutputAsText(result.output),
             );
@@ -193,6 +202,7 @@ final class ToolGenerationLoop {
               toolRounds: toolRounds,
               callCount: callCount,
               estimatedTokens: estimatedTokens,
+              attachments: generatedAttachments,
             );
           }
         }
@@ -209,6 +219,7 @@ final class ToolGenerationLoop {
         toolRounds: toolRounds,
         callCount: callCount,
         estimatedTokens: estimatedTokens,
+        attachments: generatedAttachments,
       );
     } finally {
       stopwatch.stop();
@@ -590,6 +601,7 @@ ToolGenerationResult _limited({
   required int toolRounds,
   required int callCount,
   required int estimatedTokens,
+  List<ChatAttachment> attachments = const [],
 }) {
   final prefix = lastText?.trim() ?? '';
   return ToolGenerationResult(
@@ -599,5 +611,6 @@ ToolGenerationResult _limited({
     callCount: callCount,
     estimatedTokens: estimatedTokens,
     stopCode: code,
+    attachments: List<ChatAttachment>.unmodifiable(attachments),
   );
 }

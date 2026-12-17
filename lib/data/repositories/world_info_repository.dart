@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -17,8 +18,62 @@ final worldInfoRepositoryProvider = Provider<WorldInfoRepository>((ref) {
 class WorldInfoRepository {
   final AppDatabase _db;
   static const _uuid = Uuid();
+  static final _random = math.Random();
+  static final _startsWithAsciiWord = RegExp(r'^[A-Za-z0-9_]');
+  static final _endsWithAsciiWord = RegExp(r'[A-Za-z0-9_]$');
 
   WorldInfoRepository(this._db);
+
+  /// Matches a single keyword (plain text or `/pattern/flags` regex) against
+  /// [text], respecting [caseSensitive] and CJK-safe [matchWholeWords].
+  @visibleForTesting
+  static bool matchesKeyword(
+    String text,
+    String rawKey, {
+    required bool caseSensitive,
+    required bool matchWholeWords,
+  }) {
+    final trimmedKey = rawKey.trim();
+    if (trimmedKey.isEmpty) return false;
+
+    if (trimmedKey.startsWith('/')) {
+      final lastSlash = trimmedKey.lastIndexOf('/');
+      if (lastSlash > 0) {
+        final pattern = trimmedKey.substring(1, lastSlash);
+        final flags = trimmedKey.substring(lastSlash + 1);
+        final validFlags = RegExp(r'^[gimsuy]*$').hasMatch(flags);
+        if (pattern.isNotEmpty && validFlags) {
+          try {
+            final regex = RegExp(
+              pattern,
+              caseSensitive: !flags.contains('i'),
+              multiLine: flags.contains('m'),
+              dotAll: flags.contains('s'),
+              unicode: flags.contains('u'),
+            );
+            return regex.hasMatch(text);
+          } catch (_) {
+            // Fall through to literal match if the regex is malformed.
+          }
+        }
+      }
+    }
+
+    final textToSearch = caseSensitive ? text : text.toLowerCase();
+    final searchKey = caseSensitive ? trimmedKey : trimmedKey.toLowerCase();
+
+    if (matchWholeWords) {
+      final prefix = _startsWithAsciiWord.hasMatch(searchKey) ? r'\b' : '';
+      final suffix = _endsWithAsciiWord.hasMatch(searchKey) ? r'\b' : '';
+      if (prefix.isEmpty && suffix.isEmpty) {
+        return textToSearch.contains(searchKey);
+      }
+      final regex = RegExp('$prefix${RegExp.escape(searchKey)}$suffix');
+      return regex.hasMatch(textToSearch);
+    }
+
+    return textToSearch.contains(searchKey);
+  }
 
   /// Get all world infos
   Future<List<models.WorldInfo>> getAllWorldInfos() async {
@@ -336,24 +391,16 @@ class WorldInfoRepository {
           continue;
         }
         
-        final textToSearch = entry.caseSensitive ? text : text.toLowerCase();
-        
         bool keyMatched = false;
         String matchedKey = '';
         for (final key in entry.keys) {
-          // Skip empty keys
-          if (key.trim().isEmpty) continue;
-          
-          final searchKey = entry.caseSensitive ? key : key.toLowerCase();
-          
-          if (entry.matchWholeWords) {
-            final regex = RegExp(r'\b' + RegExp.escape(searchKey) + r'\b');
-            keyMatched = regex.hasMatch(textToSearch);
-          } else {
-            keyMatched = textToSearch.contains(searchKey);
-          }
-          
-          if (keyMatched) {
+          if (matchesKeyword(
+            text,
+            key,
+            caseSensitive: entry.caseSensitive,
+            matchWholeWords: entry.matchWholeWords,
+          )) {
+            keyMatched = true;
             matchedKey = key;
             break;
           }
@@ -367,11 +414,18 @@ class WorldInfoRepository {
         debugPrint('  Entry "${entry.comment.isNotEmpty ? entry.comment : entry.keys.join(", ")}" - key "$matchedKey" matched!');
         
         // Check secondary keys if selective
-        if (entry.selective && entry.secondaryKeys.isNotEmpty) {
+        final nonEmptySecondaryKeys = entry.secondaryKeys
+            .where((k) => k.trim().isNotEmpty)
+            .toList();
+        if (entry.selective && nonEmptySecondaryKeys.isNotEmpty) {
           bool secondaryMatched = false;
-          for (final key in entry.secondaryKeys) {
-            final searchKey = entry.caseSensitive ? key : key.toLowerCase();
-            if (textToSearch.contains(searchKey)) {
+          for (final key in nonEmptySecondaryKeys) {
+            if (matchesKeyword(
+              text,
+              key,
+              caseSensitive: entry.caseSensitive,
+              matchWholeWords: entry.matchWholeWords,
+            )) {
               secondaryMatched = true;
               debugPrint('    Secondary key "$key" also matched');
               break;
@@ -383,10 +437,10 @@ class WorldInfoRepository {
           }
         }
         
-        // Check probability
-        if (entry.probability < 100) {
-          final random = DateTime.now().millisecondsSinceEpoch % 100;
-          if (random >= entry.probability) {
+        // Check probability (0 and 100 both mean always trigger; 1..99 is percentage)
+        if (entry.probability > 0 && entry.probability < 100) {
+          final roll = _random.nextInt(100);
+          if (roll >= entry.probability) {
             debugPrint('    But probability check failed (${entry.probability}%), skipping');
             continue;
           }

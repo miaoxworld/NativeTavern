@@ -699,8 +699,12 @@ class _WorldInfoDialogState extends State<_WorldInfoDialog> {
                         style: const TextStyle(color: Colors.grey),
                       );
                     }
+                    final safeCharacterId = characters
+                            .any((c) => c.id == _selectedCharacterId)
+                        ? _selectedCharacterId
+                        : null;
                     return DropdownButtonFormField<String>(
-                      value: _selectedCharacterId,
+                      value: safeCharacterId,
                       decoration: InputDecoration(
                         labelText: l10n.selectCharacter,
                         border: const OutlineInputBorder(),

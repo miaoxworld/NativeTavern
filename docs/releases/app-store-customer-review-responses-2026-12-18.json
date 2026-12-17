@@ -1,0 +1,119 @@
+{
+  "checkedAt": "2026-12-18",
+  "appId": "6757631215",
+  "unresolvedReviews": [],
+  "responses": [
+    {
+      "reviewId": "00000192-c944-ef03-7445-74f300000000",
+      "responseId": "40000192-c944-ef03-7445-74f3042589fb",
+      "publishStateAtVerification": "PENDING_PUBLISH",
+      "territory": "CHN",
+      "classification": "onboarding_help",
+      "responseBody": "感谢关注！NativeTavern 是本地优先的 AI 角色聊天客户端，本身不内置模型，需要在「AI 配置」中填入你自己的 AI 服务商 API 密钥（如 OpenAI、Gemini、Claude、DeepSeek、OpenRouter 等），或连接本地 Ollama 免费运行。配置好后选择或导入角色卡即可开始对话。"
+    },
+    {
+      "reviewId": "00000192-c944-ef03-739c-c8cd00000000",
+      "responseId": "40000192-c944-ef03-739c-c8cd042589fc",
+      "publishStateAtVerification": "PENDING_PUBLISH",
+      "territory": "CHN",
+      "classification": "fixed_in_source_next_release",
+      "responseBody": "非常抱歉带来这么糟糕的体验。我们已经在源码中新增了「推理强度 → 关闭（Off）」选项，针对 Claude、Gemini、DeepSeek、Qwen、OpenRouter 等主流服务商显式关闭深度思考，同时改进了思考内容的解析展示。该修复将随下一个版本发布。"
+    },
+    {
+      "reviewId": "00000192-c944-ef03-72ed-043900000000",
+      "responseId": "40000192-c944-ef03-72ed-0439042589fd",
+      "publishStateAtVerification": "PENDING_PUBLISH",
+      "territory": "CHN",
+      "classification": "fixed_in_source_next_release",
+      "responseBody": "感谢好评和详细反馈！我们查到了导致中文世界书关键词无法触发的两个根因：1）全词匹配原先使用了仅支持英文的边界正则导致中文关键词失效；2）默认概率值为 0 时被误判跳过。两者均已在源码中修复并补充回归测试，将随下个版本发布。"
+    },
+    {
+      "reviewId": "00000192-c944-ef03-723b-215500000000",
+      "responseId": "40000192-c944-ef03-723b-2155042589fe",
+      "publishStateAtVerification": "PENDING_PUBLISH",
+      "territory": "CHN",
+      "classification": "fixed_in_source_next_release",
+      "responseBody": "非常感谢如此详细的复现步骤和堆栈信息！我们已排查并加固了各设置页与弹窗中的下拉菜单空值/越界校验，同时修复了长对话超过 50 条消息后的上下文统计加载逻辑。相关修复已合入源码，将随下一个版本尽快推送。"
+    },
+    {
+      "reviewId": "00000192-c944-ef03-7239-6f6600000000",
+      "responseId": "40000192-c944-ef03-7239-6f66042589ff",
+      "publishStateAtVerification": "PENDING_PUBLISH",
+      "territory": "GEO",
+      "classification": "fixed_in_source_next_release",
+      "responseBody": "Thank you for catching that! Context usage was previously reading only the 50-message UI page after generation. We have fixed it in source to count the full chat history even beyond 50 messages, and the fix will be included in the next update."
+    },
+    {
+      "reviewId": "00000192-c944-ef03-716d-01cd00000000",
+      "responseId": "40000192-c944-ef03-716d-01cd04258a00",
+      "publishStateAtVerification": "PENDING_PUBLISH",
+      "territory": "CHN",
+      "classification": "fixed_in_source_next_release",
+      "responseBody": "感谢反馈，确实是我们的疏漏！此前正则脚本引擎仅在测试窗口调用，未接入真实聊天发送、回复与渲染流程。现已将正则脚本完整接入用户输入、AI 输出、编辑、提示词与显示层，并修正了 /g 标志处理，将随下个版本发布。"
+    },
+    {
+      "reviewId": "00000192-c944-ef03-6e80-268d00000000",
+      "responseId": "40000192-c944-ef03-6e80-268d04258a01",
+      "publishStateAtVerification": "PENDING_PUBLISH",
+      "territory": "CHN",
+      "classification": "onboarding_help",
+      "responseBody": "你好！NativeTavern 应用本身完全免费且本地运行，不收取订阅费。由于不托管模型，连接云端 AI 服务商时费用由对应服务商收取；如果你希望完全免费使用，也可以选择带免费额度的服务商，或通过 Ollama 连接本地运行的开源模型。"
+    },
+    {
+      "reviewId": "00000192-c944-ef03-6c96-add600000000",
+      "responseId": "40000192-c944-ef03-6c96-add604258a02",
+      "publishStateAtVerification": "PENDING_PUBLISH",
+      "territory": "HKG",
+      "classification": "fixed_in_source_next_release",
+      "responseBody": "非常抱歉影響了使用體驗！我們已定位並修復了世界書關鍵詞觸發失敗的兩個問題：中文關鍵詞在全詞匹配下被英文邊界正則阻擋，以及預設機率為 0 時被誤跳過。修復已完成並通過測試，將於下個版本推出。"
+    },
+    {
+      "reviewId": "00000192-c944-ef03-6b60-2bd400000000",
+      "responseId": "40000192-c944-ef03-6b60-2bd404258a03",
+      "publishStateAtVerification": "PENDING_PUBLISH",
+      "territory": "USA",
+      "classification": "fixed_in_source_next_release",
+      "responseBody": "Спасибо за отзыв! Цвет пузырей сообщений раньше был жёстко задан и не менялся при переключении темы. Мы исправили это в исходном коде — теперь пузыри чата используют цвета выбранной темы. Обновление выйдет в следующей версии."
+    },
+    {
+      "reviewId": "00000192-c944-ef03-67fb-74b600000000",
+      "responseId": "40000192-c944-ef03-67fb-74b604258a04",
+      "publishStateAtVerification": "PENDING_PUBLISH",
+      "territory": "USA",
+      "classification": "fixed_in_source_next_release",
+      "responseBody": "Thank you for the detailed feedback! You can edit, delete, or continue from any message (including character replies), and in the next update we added a visible more-options button under every message so it is much easier to reach. We also fixed chat bubble colors to follow the active theme and are noting your other UX suggestions for future updates."
+    },
+    {
+      "reviewId": "00000192-c944-ef03-665d-a6ac00000000",
+      "responseId": "40000192-c944-ef03-665d-a6ac04258a05",
+      "publishStateAtVerification": "PENDING_PUBLISH",
+      "territory": "CAN",
+      "classification": "fixed_in_source_next_release",
+      "responseBody": "Thank you for the great suggestion! We have added a direct Delete button on each item in Memory Inbox (Active) as well as a Delete button inside the Edit Memory dialog so unwanted entries can be removed immediately. This will ship in the next update."
+    },
+    {
+      "reviewId": "00000192-c944-ef03-6640-71a200000000",
+      "responseId": "40000192-c944-ef03-6640-71a204258a06",
+      "publishStateAtVerification": "PENDING_PUBLISH",
+      "territory": "CHN",
+      "classification": "usage_tip",
+      "responseBody": "感谢反馈！MiniMax 的模型列表是通过接口实时拉取的；如果列表里暂未返回某个特定模型名（如 m2-her），可以在「AI 配置 → 模型」中选择手动输入模型名称直接填写使用。"
+    },
+    {
+      "reviewId": "00000192-c944-ef03-663f-a27800000000",
+      "responseId": "40000192-c944-ef03-663f-a27804258a08",
+      "publishStateAtVerification": "PENDING_PUBLISH",
+      "territory": "CHN",
+      "classification": "fixed_in_source_next_release",
+      "responseBody": "非常抱歉带来不便！此前 API 密钥弹窗强制隐藏了文本且复制藏在长按里，确实不够直观。我们已为密钥条目和编辑弹窗都加入了显式的「显示/隐藏明文」和「一键复制」按钮，将随下一个版本上线。"
+    },
+    {
+      "reviewId": "00000192-c944-ef03-64f2-93ae00000000",
+      "responseId": "40000192-c944-ef03-64f2-93ae04258a09",
+      "publishStateAtVerification": "PENDING_PUBLISH",
+      "territory": "USA",
+      "classification": "usage_tip_and_fix",
+      "responseBody": "Thank you so much for the kind words! NativeTavern actually includes a Context Usage indicator right in the chat bar—tap it to see a full token breakdown. We also just fixed a bug where it stopped counting past 50 messages, coming in the next update!"
+    }
+  ]
+}

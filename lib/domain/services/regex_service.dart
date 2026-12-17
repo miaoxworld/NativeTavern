@@ -74,6 +74,63 @@ class RegexService {
     _regexCache.clear();
   }
 
+  /// Check whether a regex string specifies global replacement.
+  /// Plain patterns (without `/pattern/flags`) default to global replacement;
+  /// delimited `/pattern/flags` patterns follow the `g` flag (matching JS/ST).
+  bool _isGlobalRegex(String regexString) {
+    if (regexString.startsWith('/')) {
+      final lastSlash = regexString.lastIndexOf('/');
+      if (lastSlash > 0) {
+        final flags = regexString.substring(lastSlash + 1);
+        return flags.contains('g');
+      }
+    }
+    return true;
+  }
+
+  /// Perform the replacement for a single match
+  String _buildReplacement(
+    Match match,
+    RegexScript script,
+    String? characterName,
+    String? userName,
+  ) {
+    String replacement = script.replaceString;
+
+    // Replace {{match}} with $0
+    replacement = replacement.replaceAll(
+      RegExp(r'\{\{match\}\}', caseSensitive: false),
+      match.group(0) ?? '',
+    );
+
+    // Replace numbered capture groups ($10 before $1 to avoid prefix collision)
+    for (int i = match.groupCount; i >= 0; i--) {
+      final group = match.group(i) ?? '';
+      final filteredGroup = _filterString(group, script.trimStrings);
+      replacement = replacement.replaceAll('\$$i', filteredGroup);
+    }
+
+    // Replace named capture groups ($<name>)
+    final namedGroupPattern = RegExp(r'\$<([^>]+)>');
+    replacement = replacement.replaceAllMapped(namedGroupPattern, (m) {
+      final groupName = m.group(1);
+      if (groupName != null && match is RegExpMatch) {
+        try {
+          final groupValue = match.namedGroup(groupName) ?? '';
+          return _filterString(groupValue, script.trimStrings);
+        } catch (_) {
+          return '';
+        }
+      }
+      return '';
+    });
+
+    // Substitute macros in the replacement
+    replacement = _substituteMacros(replacement, characterName, userName);
+
+    return replacement;
+  }
+
   /// Apply a single regex script to a string
   String runRegexScript(
     RegexScript script,
@@ -100,41 +157,16 @@ class RegexService {
 
     // Perform the replacement
     try {
-      return input.replaceAllMapped(regex, (match) {
-        String replacement = script.replaceString;
-        
-        // Replace {{match}} with $0
-        replacement = replacement.replaceAll(RegExp(r'\{\{match\}\}', caseSensitive: false), match.group(0) ?? '');
-        
-        // Replace numbered capture groups ($1, $2, etc.)
-        for (int i = 0; i <= match.groupCount; i++) {
-          final group = match.group(i) ?? '';
-          final filteredGroup = _filterString(group, script.trimStrings);
-          replacement = replacement.replaceAll('\$$i', filteredGroup);
-        }
-        
-        // Replace named capture groups ($<name>)
-        // Note: Named groups require RegExpMatch, which is available when using RegExp
-        final namedGroupPattern = RegExp(r'\$<([^>]+)>');
-        replacement = replacement.replaceAllMapped(namedGroupPattern, (m) {
-          final groupName = m.group(1);
-          if (groupName != null && match is RegExpMatch) {
-            try {
-              final regExpMatch = match as RegExpMatch;
-              final groupValue = regExpMatch.namedGroup(groupName) ?? '';
-              return _filterString(groupValue, script.trimStrings);
-            } catch (_) {
-              return '';
-            }
-          }
-          return '';
-        });
-        
-        // Substitute macros in the replacement
-        replacement = _substituteMacros(replacement, characterName, userName);
-        
-        return replacement;
-      });
+      if (_isGlobalRegex(regexString)) {
+        return input.replaceAllMapped(
+          regex,
+          (match) => _buildReplacement(match, script, characterName, userName),
+        );
+      }
+      return input.replaceFirstMapped(
+        regex,
+        (match) => _buildReplacement(match, script, characterName, userName),
+      );
     } catch (e) {
       print('RegexService: Error running script "${script.scriptName}": $e');
       return input;
