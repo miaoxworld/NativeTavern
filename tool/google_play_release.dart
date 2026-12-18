@@ -138,14 +138,27 @@ Future<void> _publish(
       editId,
       trackName,
     );
-    await api.edits.validate(packageName, editId);
+    var changesNotSentForReview = releaseStatus == 'draft' ? null : false;
+    try {
+      await api.edits.validate(packageName, editId);
+    } on play.DetailedApiRequestError catch (error) {
+      final msg = error.message ?? '';
+      if (releaseStatus != 'draft' &&
+          error.status == 400 &&
+          msg.contains('changesNotSentForReview')) {
+        stderr.writeln(
+          'Google Play requires changesNotSentForReview=true; committing edit '
+          'for manual review submission in Play Console UI.',
+        );
+        changesNotSentForReview = true;
+      } else {
+        rethrow;
+      }
+    }
     await api.edits.commit(
       packageName,
       editId,
-      // A draft release cannot be rolled out or reviewed. Some Play Console
-      // accounts reject the changesNotSentForReview query parameter entirely,
-      // so omit it for drafts instead of trying to restate that guarantee.
-      changesNotSentForReview: releaseStatus == 'draft' ? null : false,
+      changesNotSentForReview: changesNotSentForReview,
     );
     committed = true;
   } finally {

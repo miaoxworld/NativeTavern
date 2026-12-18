@@ -1,0 +1,46 @@
+{
+  "version": "0.1.19",
+  "buildNumber": 43,
+  "artifacts": {
+    "iosIpa": {
+      "path": "release/NativeTavern_v0.1.19+43.ipa",
+      "sha256": "9ec6a7a4028a27d6100fe3657f104fc7449f46eb361cfb4b862ffff81f60142c",
+      "minimumOsVersion": "15.0",
+      "ipaStaticAudit": "36 PASS, 0 WARN, 0 FAIL",
+      "appStoreConnectDeliveryUuid": "d03147b6-4389-4bba-aaa1-f4356210c8ee"
+    },
+    "androidAab": {
+      "path": "release/NativeTavern_v0.1.19+43_Android.aab",
+      "sha256": "8ddd0caf81a3a1bf2501d4c607bffae85df7ee9cf2699e44623b56356f706d28",
+      "googlePlay": {
+        "track": "production",
+        "versionCode": 43,
+        "status": "completed",
+        "changesNotSentForReview": true,
+        "note": "Committed to production track with changesNotSentForReview=true per Play Console API requirement; click 'Send changes for review' in Google Play Console UI to submit for review."
+      }
+    },
+    "androidApk": {
+      "path": "release/NativeTavern_v0.1.19+43_Android.apk",
+      "sha256": "f47468c94f1c6afea4ffb010c0f7fc265e1de5c9cdb4f7286e4b8b487d4323a6",
+      "r2Etag": "\"215387bc56d24f29132aab661936acbe\"",
+      "publicUrl": "https://download.nativetavern.com/NativeTavern.apk",
+      "publicSha256": "f47468c94f1c6afea4ffb010c0f7fc265e1de5c9cdb4f7286e4b8b487d4323a6",
+      "publicVerification": "downloaded canonical URL and verified exact sha256 match on 2026-12-18"
+    }
+  },
+  "testFlight": {
+    "buildId": "d03147b6-4389-4bba-aaa1-f4356210c8ee",
+    "buildNumber": "43",
+    "processingState": "VALID",
+    "groupId": "27eaadc8-ef71-4521-bd36-2f3c0c7c38ee",
+    "groupName": "NativeTavern Internal Testing",
+    "internalBuildState": "IN_BETA_TESTING",
+    "appStoreReviewSubmitted": false
+  },
+  "discord": {
+    "announcementPublished": true,
+    "messageId": "1583316515669811382",
+    "url": "https://discord.com/channels/1462633743998255208/1462697210545176659/1583316515669811382"
+  }
+}

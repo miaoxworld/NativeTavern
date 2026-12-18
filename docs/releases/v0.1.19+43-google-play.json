@@ -1,0 +1,9 @@
+{
+  "versionString": "0.1.19",
+  "buildNumber": "43",
+  "localizations": {
+    "en-US": "NativeTavern 0.1.19\n\n• Fixed World Info/Lorebook matching (CJK keywords, regex keys, probability 0) and wired Regex Scripts across chat, prompt, and display.\n• Added Reasoning Effort Off, OpenRouter reasoning display, and persistent thinking history past 50 messages.\n• Fixed Gemini 2.5/3.x requests, group chat speaker isolation, Manual mode speaker bar, and bubble name headers.\n• Added ElevenLabs & OpenAI TTS voices, full chat export, Local + Cloud Backup, and Sprite manager links.",
+    "zh-Hans": "NativeTavern 0.1.19\n\n• 修复世界书匹配（中文整词、正则键、概率 0）并将正则脚本完整接入对话与渲染。\n• 新增关闭思考开关、OpenRouter 思考显示及长对话思考过程持久化。\n• 修复 Gemini 2.5/3.x 报错、群聊串角色、Manual 选人栏及气泡角色名。\n• 补齐 ElevenLabs/OAI TTS 音色、全量聊天导出、本地+云端备份与表情立绘入口。",
+    "zh-Hant": "NativeTavern 0.1.19\n\n• 修復世界書比對（中文整詞、正則鍵、機率 0）並將正則腳本完整接入對話與渲染。\n• 新增關閉思考開關、OpenRouter 思考顯示及長對話思考過程持久化。\n• 修復 Gemini 2.5/3.x 錯誤、群聊串角色、Manual 選角欄與氣泡角色名。\n• 補齊 ElevenLabs/OAI TTS 音色、全量聊天匯出、本機+雲端備份與表情立繪入口。"
+  }
+}
