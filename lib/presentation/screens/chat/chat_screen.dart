@@ -11,9 +11,11 @@ import 'package:image_picker/image_picker.dart';
 import 'package:native_tavern/data/models/character.dart';
 import 'package:native_tavern/data/models/chat.dart';
 import 'package:native_tavern/data/models/chat_background.dart';
+import 'package:native_tavern/data/models/group.dart';
 import 'package:native_tavern/data/models/live2d.dart';
 import 'package:native_tavern/data/models/regex_script.dart';
 import 'package:native_tavern/data/models/rpg/rpg.dart';
+import 'package:native_tavern/data/repositories/chat_repository.dart';
 import 'package:native_tavern/core/flags/rpg_product_ui.dart';
 import 'package:native_tavern/core/utils/share_utils.dart';
 import 'package:native_tavern/domain/services/chat_export_service.dart';
@@ -1132,6 +1134,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                   setState(() => _showSlashSuggestions = false),
                             ),
                           ),
+
+                        // Manual-mode group speaker selector
+                        if (chatState.isGroupChat &&
+                            chatState.group != null &&
+                            chatState.group!.settings.effectiveResponseMode ==
+                                GroupResponseMode.manual)
+                          _buildGroupManualSpeakerBar(chatState),
 
                         // Input area
                         _buildInputArea(chatState),
@@ -2362,6 +2371,60 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
+  Widget _buildGroupManualSpeakerBar(ActiveChatState chatState) {
+    final group = chatState.group;
+    if (group == null) return const SizedBox.shrink();
+    final activeMembers = group.members
+        .where((m) => !m.isMuted)
+        .map((m) => chatState.groupCharacters[m.characterId])
+        .whereType<Character>()
+        .toList();
+    if (activeMembers.isEmpty) return const SizedBox.shrink();
+
+    final config = ref.read(llmConfigProvider);
+    final theme = Theme.of(context);
+    return Container(
+      key: const Key('group-manual-speaker-bar'),
+      height: 44,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerLow,
+        border: Border(
+          top: BorderSide(color: theme.dividerColor.withValues(alpha: 0.3)),
+        ),
+      ),
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: activeMembers.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        itemBuilder: (context, index) {
+          final character = activeMembers[index];
+          return Center(
+            child: ActionChip(
+              key: Key('group-manual-trigger-${character.id}'),
+              avatar: character.assets?.avatarPath != null
+                  ? CharacterAvatarCircle(
+                      imagePath: character.assets!.avatarPath!,
+                      radius: 10,
+                      errorBuilder: (_, __, ___) =>
+                          const Icon(Icons.person, size: 14),
+                    )
+                  : const Icon(Icons.person, size: 14),
+              label: Text(character.name),
+              onPressed: chatState.isGenerating
+                  ? null
+                  : () {
+                      ref
+                          .read(activeChatProvider.notifier)
+                          .triggerCharacterResponse(character.id, config);
+                    },
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildInputArea(ActiveChatState chatState) {
     return Container(
       padding: const EdgeInsets.all(16),
@@ -3086,15 +3149,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         AppLocalizations.of(context).user;
 
     try {
+      final chatRepo = ref.read(chatRepositoryProvider);
+      final persistedMessages = await chatRepo.getMessages(chatState.chat!.id);
+      final messagesToExport =
+          persistedMessages.isNotEmpty ? persistedMessages : chatState.messages;
+      if (!mounted) return;
       await exportService.exportAndShare(
         chatState.chat!,
-        chatState.messages,
+        messagesToExport,
         chatState.character!,
         userName: userName,
         useJsonl: useJsonl,
         sharePositionOrigin: sharePositionOrigin(context),
       );
     } catch (e) {
+      if (!mounted) return;
       final l10n = AppLocalizations.of(context);
       _showSnackBar(l10n.exportFailed(e.toString()));
     }
@@ -3340,6 +3409,9 @@ class _MessageBubbleState extends State<_MessageBubble> {
   Widget build(BuildContext context) {
     final isUser = widget.message.role == MessageRole.user;
     final hasSwipes = widget.message.swipes.length > 1;
+    final speakerName = !isUser
+        ? (widget.character?.name ?? widget.message.characterName)
+        : null;
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
@@ -3354,6 +3426,20 @@ class _MessageBubbleState extends State<_MessageBubble> {
               crossAxisAlignment:
                   isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
               children: [
+                if (speakerName != null && speakerName.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4, bottom: 4),
+                    child: Text(
+                      speakerName,
+                      key: Key('message-sender-name-${widget.message.id}'),
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant,
+                            fontWeight: FontWeight.w600,
+                          ),
+                    ),
+                  ),
                 GestureDetector(
                   onTap: () {},
                   onLongPress: () => _showMessageOptions(context),

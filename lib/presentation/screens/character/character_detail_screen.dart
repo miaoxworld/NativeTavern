@@ -220,6 +220,14 @@ class _CharacterDetailContentState
             ),
             actions: [
               IconButton(
+                key: const Key('character-sprites-button'),
+                icon: const Icon(Icons.emoji_emotions_outlined),
+                tooltip: l10n.sprites,
+                onPressed: () => context.push(
+                  '/characters/${character.id}/sprites?name=${Uri.encodeComponent(character.name)}',
+                ),
+              ),
+              IconButton(
                 icon: const Icon(Icons.animation),
                 tooltip: 'Live2D',
                 onPressed: () =>

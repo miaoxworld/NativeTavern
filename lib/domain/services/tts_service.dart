@@ -339,6 +339,23 @@ class FlutterSystemTTSBackend implements SystemTTSBackend {
 
   @override
   Future<void> initialize() async {
+    if (!kIsWeb && Platform.isIOS) {
+      try {
+        await _flutterTts.setSharedInstance(true);
+        await _flutterTts.setIosAudioCategory(
+          IosTextToSpeechAudioCategory.playback,
+          [
+            IosTextToSpeechAudioCategoryOptions.allowBluetooth,
+            IosTextToSpeechAudioCategoryOptions.allowBluetoothA2DP,
+            IosTextToSpeechAudioCategoryOptions.mixWithOthers,
+            IosTextToSpeechAudioCategoryOptions.defaultToSpeaker,
+          ],
+          IosTextToSpeechAudioMode.spokenAudio,
+        );
+      } catch (_) {
+        // Keep system TTS usable even if optional iOS session config fails.
+      }
+    }
     await _flutterTts.awaitSpeakCompletion(true);
   }
 
@@ -530,6 +547,287 @@ class TTSService with WidgetsBindingObserver {
       );
     }
     voices.sort((a, b) => (a.language ?? '').compareTo(b.language ?? ''));
+    return voices;
+  }
+
+  /// Standard OpenAI-compatible voice presets (also used by AllTalkV2 / OpenedAI Speech mapping).
+  static const List<TTSVoice> openAiPresetVoices = [
+    TTSVoice(id: 'alloy', name: 'Alloy', provider: TTSProvider.openaiCompatible),
+    TTSVoice(id: 'ash', name: 'Ash', provider: TTSProvider.openaiCompatible),
+    TTSVoice(id: 'ballad', name: 'Ballad', provider: TTSProvider.openaiCompatible),
+    TTSVoice(id: 'coral', name: 'Coral', provider: TTSProvider.openaiCompatible),
+    TTSVoice(id: 'echo', name: 'Echo', provider: TTSProvider.openaiCompatible),
+    TTSVoice(id: 'fable', name: 'Fable', provider: TTSProvider.openaiCompatible),
+    TTSVoice(id: 'nova', name: 'Nova', provider: TTSProvider.openaiCompatible),
+    TTSVoice(id: 'onyx', name: 'Onyx', provider: TTSProvider.openaiCompatible),
+    TTSVoice(id: 'sage', name: 'Sage', provider: TTSProvider.openaiCompatible),
+    TTSVoice(id: 'shimmer', name: 'Shimmer', provider: TTSProvider.openaiCompatible),
+    TTSVoice(id: 'verse', name: 'Verse', provider: TTSProvider.openaiCompatible),
+  ];
+
+  /// Fallback ElevenLabs preset voices used before an API key is configured or if listing fails.
+  static const List<TTSVoice> elevenLabsPresetVoices = [
+    TTSVoice(
+      id: '21m00Tcm4TlvDq8ikWAM',
+      name: 'Rachel',
+      gender: 'female',
+      provider: TTSProvider.elevenlabs,
+    ),
+    TTSVoice(
+      id: 'AZnzlk1XvdvUeBnXmlld',
+      name: 'Domi',
+      gender: 'female',
+      provider: TTSProvider.elevenlabs,
+    ),
+    TTSVoice(
+      id: 'EXAVITQu4vr4xnSDxMaL',
+      name: 'Bella',
+      gender: 'female',
+      provider: TTSProvider.elevenlabs,
+    ),
+    TTSVoice(
+      id: 'ErXwobaYiN019PkySvjV',
+      name: 'Antoni',
+      gender: 'male',
+      provider: TTSProvider.elevenlabs,
+    ),
+    TTSVoice(
+      id: 'TxGEqnHWrfWFTfGW9XjX',
+      name: 'Josh',
+      gender: 'male',
+      provider: TTSProvider.elevenlabs,
+    ),
+    TTSVoice(
+      id: 'pNInz6obpgDQGcFmaJgB',
+      name: 'Adam',
+      gender: 'male',
+      provider: TTSProvider.elevenlabs,
+    ),
+  ];
+
+  static const List<TTSVoice> _azurePresetVoices = [
+    TTSVoice(
+      id: 'en-US-JennyNeural',
+      name: 'Jenny (en-US)',
+      language: 'en-US',
+      gender: 'female',
+      provider: TTSProvider.azure,
+    ),
+    TTSVoice(
+      id: 'en-US-GuyNeural',
+      name: 'Guy (en-US)',
+      language: 'en-US',
+      gender: 'male',
+      provider: TTSProvider.azure,
+    ),
+    TTSVoice(
+      id: 'en-US-AriaNeural',
+      name: 'Aria (en-US)',
+      language: 'en-US',
+      gender: 'female',
+      provider: TTSProvider.azure,
+    ),
+    TTSVoice(
+      id: 'zh-CN-XiaoxiaoNeural',
+      name: 'Xiaoxiao (zh-CN)',
+      language: 'zh-CN',
+      gender: 'female',
+      provider: TTSProvider.azure,
+    ),
+    TTSVoice(
+      id: 'zh-CN-YunxiNeural',
+      name: 'Yunxi (zh-CN)',
+      language: 'zh-CN',
+      gender: 'male',
+      provider: TTSProvider.azure,
+    ),
+    TTSVoice(
+      id: 'ja-JP-NanamiNeural',
+      name: 'Nanami (ja-JP)',
+      language: 'ja-JP',
+      gender: 'female',
+      provider: TTSProvider.azure,
+    ),
+  ];
+
+  static const List<TTSVoice> _volcenginePresetVoices = [
+    TTSVoice(
+      id: 'BV001_streaming',
+      name: '通用女声 (BV001)',
+      language: 'zh-CN',
+      gender: 'female',
+      provider: TTSProvider.volcengine,
+    ),
+    TTSVoice(
+      id: 'BV002_streaming',
+      name: '通用男声 (BV002)',
+      language: 'zh-CN',
+      gender: 'male',
+      provider: TTSProvider.volcengine,
+    ),
+    TTSVoice(
+      id: 'BV700_streaming',
+      name: '灿灿 (BV700)',
+      language: 'zh-CN',
+      gender: 'female',
+      provider: TTSProvider.volcengine,
+    ),
+  ];
+
+  /// Return available voices for the currently configured TTS provider.
+  Future<List<TTSVoice>> getVoicesForSettings(TTSSettings settings) async {
+    switch (settings.provider) {
+      case TTSProvider.system:
+        await initialize();
+        return _availableVoices;
+      case TTSProvider.elevenlabs:
+        return _fetchElevenLabsVoices(settings);
+      case TTSProvider.openaiCompatible:
+        return _fetchOpenAICompatibleVoices(settings);
+      case TTSProvider.azure:
+        return _azurePresetVoices;
+      case TTSProvider.volcengine:
+        return _volcenginePresetVoices;
+      case TTSProvider.gptSovits:
+        return const [
+          TTSVoice(
+            id: 'default',
+            name: 'Reference Audio (Default)',
+            provider: TTSProvider.gptSovits,
+          ),
+        ];
+    }
+  }
+
+  Future<List<TTSVoice>> _fetchElevenLabsVoices(TTSSettings settings) async {
+    final apiKey = settings.apiKey?.trim() ?? '';
+    if (apiKey.isEmpty) {
+      return elevenLabsPresetVoices;
+    }
+    final configured = settings.apiEndpoint?.trim();
+    final endpoint = (configured?.isNotEmpty == true
+            ? configured!
+            : 'https://api.elevenlabs.io')
+        .replaceAll(RegExp(r'/+$'), '');
+    if (!_validHttpEndpoint(endpoint)) {
+      return elevenLabsPresetVoices;
+    }
+    final url = endpoint.endsWith('/v1')
+        ? '$endpoint/voices'
+        : '$endpoint/v1/voices';
+    try {
+      final response = await _dio.get<Map<String, dynamic>>(
+        url,
+        options: Options(
+          headers: {
+            'xi-api-key': apiKey,
+            'Accept': 'application/json',
+          },
+          sendTimeout: const Duration(seconds: 10),
+          receiveTimeout: const Duration(seconds: 15),
+        ),
+      );
+      final rawVoices = response.data?['voices'];
+      if (rawVoices is List) {
+        final voices = <TTSVoice>[];
+        for (final item in rawVoices) {
+          if (item is! Map) continue;
+          final id = item['voice_id']?.toString().trim();
+          final name = item['name']?.toString().trim();
+          if (id == null || id.isEmpty) continue;
+          final labels = item['labels'] is Map
+              ? Map<String, dynamic>.from(item['labels'] as Map)
+              : const <String, dynamic>{};
+          voices.add(
+            TTSVoice(
+              id: id,
+              name: (name != null && name.isNotEmpty) ? name : id,
+              language: labels['language']?.toString() ??
+                  labels['accent']?.toString(),
+              gender: labels['gender']?.toString(),
+              provider: TTSProvider.elevenlabs,
+            ),
+          );
+        }
+        if (voices.isNotEmpty) {
+          return voices;
+        }
+      }
+    } catch (_) {
+      // Fall back to standard ElevenLabs presets if remote lookup fails.
+    }
+    return elevenLabsPresetVoices;
+  }
+
+  Future<List<TTSVoice>> _fetchOpenAICompatibleVoices(
+    TTSSettings settings,
+  ) async {
+    final voices = <TTSVoice>[...openAiPresetVoices];
+    final seenIds = voices.map((v) => v.id).toSet();
+
+    final configured = settings.apiEndpoint?.trim();
+    if (configured == null ||
+        configured.isEmpty ||
+        !_validHttpEndpoint(configured)) {
+      return voices;
+    }
+
+    final normalized = configured
+        .replaceAll(RegExp(r'/+$'), '')
+        .replaceFirst(RegExp(r'/audio/speech$'), '');
+    final apiKey = settings.apiKey?.trim() ?? '';
+    final headers = <String, String>{
+      'Accept': 'application/json',
+      if (apiKey.isNotEmpty) 'Authorization': 'Bearer $apiKey',
+    };
+
+    for (final path in const ['/audio/voices', '/voices']) {
+      try {
+        final response = await _dio.get<dynamic>(
+          '$normalized$path',
+          options: Options(
+            headers: headers,
+            sendTimeout: const Duration(seconds: 5),
+            receiveTimeout: const Duration(seconds: 8),
+          ),
+        );
+        final data = response.data;
+        final rawList = data is Map
+            ? (data['voices'] ?? data['data'])
+            : (data is List ? data : null);
+        if (rawList is List) {
+          var added = false;
+          for (final item in rawList) {
+            String? id;
+            String? name;
+            if (item is String) {
+              id = item.trim();
+              name = id;
+            } else if (item is Map) {
+              id = (item['id'] ?? item['voice_id'] ?? item['name'])
+                  ?.toString()
+                  .trim();
+              name = (item['name'] ?? item['id'] ?? item['voice_id'])
+                  ?.toString()
+                  .trim();
+            }
+            if (id != null && id.isNotEmpty && seenIds.add(id)) {
+              voices.add(
+                TTSVoice(
+                  id: id,
+                  name: (name != null && name.isNotEmpty) ? name : id,
+                  provider: TTSProvider.openaiCompatible,
+                ),
+              );
+              added = true;
+            }
+          }
+          if (added) break;
+        }
+      } catch (_) {
+        // Many OpenAI-compatible TTS servers do not implement /audio/voices.
+      }
+    }
     return voices;
   }
 

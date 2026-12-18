@@ -1,8 +1,10 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:native_tavern/data/models/sprite.dart';
+import 'package:native_tavern/presentation/providers/character_providers.dart';
 import 'package:native_tavern/presentation/providers/sprite_providers.dart';
 import 'package:native_tavern/presentation/theme/app_theme.dart';
 import 'package:native_tavern/presentation/widgets/chat/sprite_display.dart';
@@ -185,6 +187,11 @@ class SpriteSettingsScreen extends ConsumerWidget {
 
           const SizedBox(height: 16),
 
+          // Character sprite management entry points
+          _buildCharacterSpritesSection(context, ref, l10n),
+
+          const SizedBox(height: 16),
+
           // Emotion detection info
           _buildSection(
             title: l10n.emotionDetection,
@@ -219,6 +226,50 @@ class SpriteSettingsScreen extends ConsumerWidget {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildCharacterSpritesSection(
+    BuildContext context,
+    WidgetRef ref,
+    AppLocalizations l10n,
+  ) {
+    final charactersAsync = ref.watch(characterListProvider);
+    return _buildSection(
+      title: l10n.characters,
+      children: [
+        charactersAsync.when(
+          data: (characters) {
+            if (characters.isEmpty) {
+              return ListTile(
+                leading: const Icon(Icons.person_outline),
+                title: Text(l10n.noCharactersYet),
+              );
+            }
+            return Column(
+              children: characters.map((character) {
+                return ListTile(
+                  key: Key('sprite-character-${character.id}'),
+                  leading: const Icon(Icons.emoji_emotions_outlined),
+                  title: Text(character.name),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push(
+                    '/characters/${character.id}/sprites?name=${Uri.encodeComponent(character.name)}',
+                  ),
+                );
+              }).toList(),
+            );
+          },
+          loading: () => const Padding(
+            padding: EdgeInsets.all(16),
+            child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+          ),
+          error: (e, _) => ListTile(
+            leading: const Icon(Icons.error_outline, color: Colors.red),
+            title: Text(e.toString()),
+          ),
+        ),
+      ],
     );
   }
 

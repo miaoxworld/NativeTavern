@@ -238,11 +238,16 @@ final ttsSpeakingProvider = Provider<bool>((ref) {
   );
 });
 
-/// Provider for available voices
+/// Provider for available voices (automatically refreshes when provider, key, or endpoint changes)
 final availableVoicesProvider = FutureProvider<List<TTSVoice>>((ref) async {
   final service = ref.watch(ttsServiceProvider);
-  await service.initialize();
-  return service.availableVoices;
+  ref.watch(
+    ttsSettingsProvider.select(
+      (s) => (s.provider, s.apiKey, s.apiEndpoint),
+    ),
+  );
+  final settings = ref.read(ttsSettingsProvider);
+  return service.getVoicesForSettings(settings);
 });
 
 typedef TTSSpeakAction = Future<void> Function(

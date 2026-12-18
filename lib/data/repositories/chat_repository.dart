@@ -163,6 +163,9 @@ class ChatRepository {
     return rows.reversed.map(_messageFromRow).toList(growable: false);
   }
 
+  static const String _reasoningMetaKey = '_reasoning';
+  static const String _reasoningSwipesMetaKey = '_reasoningSwipes';
+
   /// Add a message to a chat
   Future<models.ChatMessage> addMessage(models.ChatMessage message) async {
     final id = message.id.isEmpty ? _uuid.v4() : message.id;
@@ -180,7 +183,7 @@ class ChatRepository {
             currentSwipeIndex: Value(newMessage.currentSwipeIndex),
             characterId: Value(newMessage.characterId),
             characterName: Value(newMessage.characterName),
-            metadataJson: Value(jsonEncode(newMessage.metadata)),
+            metadataJson: Value(_encodeMetadata(newMessage)),
             attachmentsJson: Value(
               jsonEncode(
                 newMessage.attachments.map((a) => a.toJson()).toList(),
@@ -208,7 +211,7 @@ class ChatRepository {
         currentSwipeIndex: Value(message.currentSwipeIndex),
         characterId: Value(message.characterId),
         characterName: Value(message.characterName),
-        metadataJson: Value(jsonEncode(message.metadata)),
+        metadataJson: Value(_encodeMetadata(message)),
         attachmentsJson: Value(
           jsonEncode(message.attachments.map((a) => a.toJson()).toList()),
         ),
@@ -308,7 +311,33 @@ class ChatRepository {
     });
   }
 
+  String _encodeMetadata(models.ChatMessage message) {
+    final map = Map<String, dynamic>.from(message.metadata);
+    map.remove(_reasoningMetaKey);
+    map.remove(_reasoningSwipesMetaKey);
+    if (message.reasoning != null && message.reasoning!.isNotEmpty) {
+      map[_reasoningMetaKey] = message.reasoning;
+    }
+    if (message.reasoningSwipes != null &&
+        message.reasoningSwipes!.isNotEmpty) {
+      map[_reasoningSwipesMetaKey] = message.reasoningSwipes;
+    }
+    return jsonEncode(map);
+  }
+
   models.ChatMessage _messageFromRow(db.Message row) {
+    final rawMeta = _parseMetadata(row.metadataJson);
+    final rawReasoning = rawMeta[_reasoningMetaKey];
+    final reasoning =
+        rawReasoning is String && rawReasoning.isNotEmpty ? rawReasoning : null;
+    final rawReasoningSwipes = rawMeta[_reasoningSwipesMetaKey];
+    final reasoningSwipes = rawReasoningSwipes is List
+        ? rawReasoningSwipes.map((item) => item?.toString() ?? '').toList()
+        : null;
+    final cleanMeta = Map<String, dynamic>.from(rawMeta)
+      ..remove(_reasoningMetaKey)
+      ..remove(_reasoningSwipesMetaKey);
+
     return models.ChatMessage(
       id: row.id,
       chatId: row.chatId,
@@ -322,7 +351,12 @@ class ChatRepository {
       currentSwipeIndex: row.currentSwipeIndex,
       characterId: row.characterId,
       characterName: row.characterName,
-      metadata: _parseMetadata(row.metadataJson),
+      reasoning: reasoning,
+      reasoningSwipes:
+          reasoningSwipes != null && reasoningSwipes.isNotEmpty
+              ? reasoningSwipes
+              : null,
+      metadata: cleanMeta,
       attachments: _parseAttachments(row.attachmentsJson),
     );
   }

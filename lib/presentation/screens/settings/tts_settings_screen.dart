@@ -159,21 +159,33 @@ class TTSSettingsScreen extends ConsumerWidget {
                   return ListTile(
                     title: Text(AppLocalizations.of(context).voice),
                     subtitle: Text(selectedVoice.name),
-                    trailing: DropdownButton<String>(
-                      value: selectedVoice.id,
-                      onChanged: settings.enabled
-                          ? (value) {
-                              ref
-                                  .read(ttsSettingsProvider.notifier)
-                                  .setVoiceId(value);
-                            }
-                          : null,
-                      items: uniqueVoices.map((voice) {
-                        return DropdownMenuItem(
-                          value: voice.id,
-                          child: Text(voice.name),
-                        );
-                      }).toList(),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (settings.provider != TTSProvider.system)
+                          IconButton(
+                            icon: const Icon(Icons.refresh, size: 20),
+                            tooltip: AppLocalizations.of(context).refresh,
+                            onPressed: () =>
+                                ref.invalidate(availableVoicesProvider),
+                          ),
+                        DropdownButton<String>(
+                          value: selectedVoice.id,
+                          onChanged: settings.enabled
+                              ? (value) {
+                                  ref
+                                      .read(ttsSettingsProvider.notifier)
+                                      .setVoiceId(value);
+                                }
+                              : null,
+                          items: uniqueVoices.map((voice) {
+                            return DropdownMenuItem(
+                              value: voice.id,
+                              child: Text(voice.name),
+                            );
+                          }).toList(),
+                        ),
+                      ],
                     ),
                   );
                 },

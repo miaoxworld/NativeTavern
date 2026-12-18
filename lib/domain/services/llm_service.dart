@@ -764,29 +764,11 @@ class LLMService {
     ToolCallingAdapter adapter,
     ToolCancellationToken cancellationToken,
   ) async {
-    final system = baseMessages
-        .where((message) => message['role'] == 'system')
-        .map((message) => message['content']?.toString() ?? '')
-        .where((content) => content.isNotEmpty)
-        .join('\n\n');
-    final generationConfig = <String, dynamic>{
-      ..._geminiParameters(config),
-    };
-    _applyGeminiThinking(generationConfig, config);
-    final baseRequest = <String, dynamic>{
-      'contents': _mergeNativeMessages([
-        for (final message in baseMessages)
-          if (message['role'] != 'system') _geminiMessage(message),
-        ...continuationMessages,
-      ]),
-      if (system.isNotEmpty)
-        'systemInstruction': {
-          'parts': [
-            {'text': system},
-          ],
-        },
-      'generationConfig': generationConfig,
-    };
+    final baseRequest = buildGeminiRequestData(
+      baseMessages,
+      config,
+      continuationMessages: continuationMessages,
+    );
     final data = await _postToolJson(
       endpoint:
           '${config.apiUrl}/models/${Uri.encodeComponent(config.model)}:generateContent?key=${Uri.encodeQueryComponent(config.apiKey)}',
@@ -2487,29 +2469,106 @@ class LLMService {
   }
 
   // Gemini with thought support
-  Future<LLMResponse> _generateGeminiWithReasoning(
+  /// Build a Gemini `generateContent` / `streamGenerateContent` request body:
+  /// - Extracts `system` messages into `systemInstruction` (Gemini rejects
+  ///   `role: "system"` inside `contents`).
+  /// - Merges consecutive same-role messages.
+  /// - Ensures `contents` is non-empty and ends on a `user` turn so newer
+  ///   Gemini 2.5/3.x models (which reject trailing `model` prefill) do not
+  ///   return HTTP 400.
+  Map<String, dynamic> buildGeminiRequestData(
     List<Map<String, dynamic>> messages,
-    LLMConfig config,
-  ) async {
-    final contents = messages
-        .map((m) => {
-              'role': m['role'] == 'assistant' ? 'model' : m['role'],
-              'parts': [
-                {'text': m['content']}
-              ],
-            })
-        .toList();
+    LLMConfig config, {
+    List<Map<String, dynamic>> continuationMessages = const [],
+  }) {
+    final system = messages
+        .where((message) => message['role'] == 'system')
+        .map((message) => message['content']?.toString() ?? '')
+        .where((content) => content.isNotEmpty)
+        .join('\n\n');
 
-    final endpoint =
-        '${config.apiUrl}/models/${config.model}:generateContent?key=${config.apiKey}';
+    final contents = _mergeNativeMessages([
+      for (final message in messages)
+        if (message['role'] != 'system') _geminiMessage(message),
+      ...continuationMessages,
+    ]);
+
+    if (contents.isEmpty) {
+      contents.add({
+        'role': 'user',
+        'parts': [
+          {'text': 'Continue.'},
+        ],
+      });
+    } else if (continuationMessages.isEmpty &&
+        contents.last['role'] == 'model') {
+      // Newer Gemini models reject trailing assistant/model prefill turns.
+      contents.add({
+        'role': 'user',
+        'parts': [
+          {'text': 'Continue.'},
+        ],
+      });
+    }
+
     final generationConfig = <String, dynamic>{
       ..._geminiParameters(config),
     };
     _applyGeminiThinking(generationConfig, config);
-    final requestData = {
+
+    return <String, dynamic>{
       'contents': contents,
+      if (system.isNotEmpty)
+        'systemInstruction': {
+          'parts': [
+            {'text': system},
+          ],
+        },
       'generationConfig': generationConfig,
     };
+  }
+
+  /// Extract text and reasoning parts from a Gemini response `parts` list.
+  /// Handles both legacy string `thought` fields and Gemini 2.5+/3.x boolean
+  /// `{"thought": true, "text": "..."}` parts.
+  static ({String content, String? reasoning}) extractGeminiParts(
+    List<dynamic>? parts,
+  ) {
+    if (parts == null || parts.isEmpty) {
+      return (content: '', reasoning: null);
+    }
+    final contentBuf = StringBuffer();
+    final thoughtBuf = StringBuffer();
+    for (final part in parts) {
+      if (part is! Map) continue;
+      final text = part['text'] as String?;
+      final thoughtValue = part['thought'];
+      if (thoughtValue is String && thoughtValue.isNotEmpty) {
+        thoughtBuf.write(thoughtValue);
+        if (text != null && text.isNotEmpty) {
+          contentBuf.write(text);
+        }
+      } else if (thoughtValue == true) {
+        if (text != null && text.isNotEmpty) {
+          thoughtBuf.write(text);
+        }
+      } else if (text != null && text.isNotEmpty) {
+        contentBuf.write(text);
+      }
+    }
+    return (
+      content: contentBuf.toString(),
+      reasoning: thoughtBuf.isNotEmpty ? thoughtBuf.toString() : null,
+    );
+  }
+
+  Future<LLMResponse> _generateGeminiWithReasoning(
+    List<Map<String, dynamic>> messages,
+    LLMConfig config,
+  ) async {
+    final endpoint =
+        '${config.apiUrl}/models/${Uri.encodeComponent(config.model)}:generateContent?key=${Uri.encodeQueryComponent(config.apiKey)}';
+    final requestData = buildGeminiRequestData(messages, config);
 
     _logRequest(endpoint, requestData, config);
 
@@ -2530,19 +2589,9 @@ class LLMService {
       final contentData = (candidates[0] as Map<String, dynamic>)['content']
           as Map<String, dynamic>?;
       final parts = contentData?['parts'] as List<dynamic>?;
-      if (parts != null && parts.isNotEmpty) {
-        // Gemini may have thought in separate parts
-        for (final part in parts) {
-          final partMap = part as Map<String, dynamic>;
-          if (partMap.containsKey('thought')) {
-            reasoning =
-                (reasoning ?? '') + (partMap['thought'] as String? ?? '');
-          }
-          if (partMap.containsKey('text')) {
-            content += partMap['text'] as String? ?? '';
-          }
-        }
-      }
+      final extracted = extractGeminiParts(parts);
+      content = extracted.content;
+      reasoning = extracted.reasoning;
     }
 
     _logResponse(config.provider.name, data,
@@ -3069,26 +3118,9 @@ class LLMService {
     List<Map<String, dynamic>> messages,
     LLMConfig config,
   ) async* {
-    // Gemini 2.0 Flash Thinking returns thought in a separate part
-    final contents = messages
-        .map((m) => {
-              'role': m['role'] == 'assistant' ? 'model' : m['role'],
-              'parts': [
-                {'text': m['content']}
-              ],
-            })
-        .toList();
-
     final endpoint =
-        '${config.apiUrl}/models/${config.model}:streamGenerateContent?key=${config.apiKey}';
-    final generationConfig = <String, dynamic>{
-      ..._geminiParameters(config),
-    };
-    _applyGeminiThinking(generationConfig, config);
-    final requestData = {
-      'contents': contents,
-      'generationConfig': generationConfig,
-    };
+        '${config.apiUrl}/models/${Uri.encodeComponent(config.model)}:streamGenerateContent?key=${Uri.encodeQueryComponent(config.apiKey)}';
+    final requestData = buildGeminiRequestData(messages, config);
 
     _logRequest(endpoint, requestData, config);
 

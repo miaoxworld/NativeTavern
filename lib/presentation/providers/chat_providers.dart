@@ -3715,6 +3715,46 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
     );
   }
 
+  /// Format group chat history for [respondingCharacter] so the model only sees
+  /// its own turns as `assistant` and sees other group members' turns as `user`
+  /// messages with `[SpeakerName]:` prefixes, preventing characters from
+  /// speaking for each other.
+  static List<Map<String, dynamic>> buildGroupConversationMessages({
+    required Character respondingCharacter,
+    required List<ChatMessage> chatMessages,
+  }) {
+    final result = <Map<String, dynamic>>[];
+    for (final msg in chatMessages) {
+      if (msg.role == MessageRole.user) {
+        result.add({'role': 'user', 'content': msg.content});
+      } else if (msg.role == MessageRole.assistant) {
+        final isRespondingSpeaker =
+            (msg.characterId != null &&
+                msg.characterId == respondingCharacter.id) ||
+            (msg.characterId == null &&
+                msg.characterName == respondingCharacter.name);
+        if (isRespondingSpeaker) {
+          result.add({'role': 'assistant', 'content': msg.content});
+        } else {
+          final charName = msg.characterName ?? 'Unknown';
+          result.add({
+            'role': 'user',
+            'content': '[$charName]: ${msg.content}',
+          });
+        }
+      }
+    }
+
+    if (result.isEmpty || result.last['role'] == 'assistant') {
+      result.add({
+        'role': 'user',
+        'content':
+            '[Continue the scene as ${respondingCharacter.name} only. Do not write dialogue or actions for other characters.]',
+      });
+    }
+    return result;
+  }
+
   /// Build context for group chat
   Future<List<Map<String, dynamic>>> _buildGroupContext(
     Character respondingCharacter, {
@@ -3729,19 +3769,13 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
     messages.add({'role': 'system', 'content': systemPrompt});
     final conversationStartIndex = messages.length;
 
-    // Add chat messages
-    for (final msg in state.messages) {
-      if (msg.role == MessageRole.user) {
-        messages.add({'role': 'user', 'content': msg.content});
-      } else if (msg.role == MessageRole.assistant) {
-        // For group chats, include character name in the message
-        final charName = msg.characterName ?? 'Unknown';
-        messages.add({
-          'role': 'assistant',
-          'content': '[$charName]: ${msg.content}',
-        });
-      }
-    }
+    // Add chat messages with speaker role separation
+    messages.addAll(
+      buildGroupConversationMessages(
+        respondingCharacter: respondingCharacter,
+        chatMessages: state.messages,
+      ),
+    );
 
     return _applyContextContributors(
       messages,
