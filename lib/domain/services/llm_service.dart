@@ -8,7 +8,9 @@ import 'package:native_tavern/domain/models/tool_calling.dart';
 import 'package:native_tavern/domain/services/ai_data_sharing_consent_service.dart';
 import 'package:native_tavern/domain/services/context_window_service.dart';
 import 'package:native_tavern/domain/services/external_call_audit_service.dart';
+import 'package:native_tavern/domain/services/opencode_go.dart';
 import 'package:native_tavern/domain/services/tool_calling/tool_calling_adapter.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 /// LLM Provider enum
 enum LLMProvider {
@@ -535,6 +537,7 @@ class LLMConfig {
 class LLMService {
   final Dio _dio;
   final ContextWindowService _contextWindowService = ContextWindowService();
+  Future<String>? _openCodeGoAppVersionFuture;
 
   LLMService({
     Dio? dio,
@@ -562,6 +565,44 @@ class LLMService {
   CancelToken _newCancelToken() {
     _cancelToken = CancelToken();
     return _cancelToken!;
+  }
+
+  /// App version for the product User-Agent sent to OpenCode Go. Read from
+  /// the installed package once per service so it follows release bumps.
+  Future<String> _openCodeGoAppVersion() {
+    return _openCodeGoAppVersionFuture ??= _readAppVersion();
+  }
+
+  Future<String> _readAppVersion() async {
+    try {
+      return (await PackageInfo.fromPlatform()).version;
+    } catch (_) {
+      // Platform channels are unavailable in some headless tests. The
+      // product name alone still identifies the client.
+      return '';
+    }
+  }
+
+  /// Headers for an OpenAI-compatible request. OpenCode Go additionally gets
+  /// the routing header its gateway requires (scoped to [chatId] when the
+  /// request belongs to a conversation) and a product User-Agent. Requests to
+  /// every other endpoint are returned unchanged.
+  Future<Map<String, String>> _openAICompatibleHeaders(
+    LLMConfig config, {
+    required Map<String, String> baseHeaders,
+    String? chatId,
+  }) async {
+    if (!isOpenCodeGoEndpoint(config.apiUrl)) return baseHeaders;
+    return <String, String>{
+      ...baseHeaders,
+      ...openCodeGoHeaders(
+        apiUrl: config.apiUrl,
+        apiKey: config.apiKey,
+        model: config.model,
+        chatId: chatId,
+        appVersion: await _openCodeGoAppVersion(),
+      ),
+    };
   }
 
   bool _isGroqCompound(LLMConfig config) {
@@ -604,6 +645,7 @@ class LLMService {
     required ToolCallingConfiguration toolConfiguration,
     required ToolCallingAdapter adapter,
     required ToolCancellationToken cancellationToken,
+    String? chatId,
   }) async {
     cancellationToken.throwIfCancelled();
     final responseTokens = _contextWindowService.effectiveResponseTokenLimit(
@@ -652,6 +694,7 @@ class LLMService {
           toolConfiguration,
           adapter,
           cancellationToken,
+          chatId: chatId,
         ),
       LLMProvider.ollama ||
       LLMProvider.koboldCpp =>
@@ -668,8 +711,9 @@ class LLMService {
     LLMConfig config,
     ToolCallingConfiguration toolConfiguration,
     ToolCallingAdapter adapter,
-    ToolCancellationToken cancellationToken,
-  ) async {
+    ToolCancellationToken cancellationToken, {
+    String? chatId,
+  }) async {
     final endpoint = '${config.apiUrl}/chat/completions';
     final baseRequest = <String, dynamic>{
       'model': config.model,
@@ -688,10 +732,14 @@ class LLMService {
     final data = await _postToolJson(
       endpoint: endpoint,
       data: adapter.decorateRequest(baseRequest, toolConfiguration),
-      headers: {
-        'Authorization': 'Bearer ${config.apiKey}',
-        'Content-Type': 'application/json',
-      },
+      headers: await _openAICompatibleHeaders(
+        config,
+        chatId: chatId,
+        baseHeaders: {
+          'Authorization': 'Bearer ${config.apiKey}',
+          'Content-Type': 'application/json',
+        },
+      ),
       cancellationToken: cancellationToken,
     );
     final choices = toolObjectList(data['choices']);
@@ -1197,14 +1245,16 @@ class LLMService {
       return;
     }
 
-    // OpenAI-style reasoning_effort: minimal/low/medium/high
+    // OpenAI-style reasoning_effort: minimal/low/medium/high. OpenCode Go
+    // accepts its levels verbatim, including "max"; mapping max to "high"
+    // there would silently downgrade the effort the user selected.
     final String value;
     switch (effort) {
       case ReasoningEffort.min:
         value = 'minimal';
         break;
       case ReasoningEffort.max:
-        value = 'high';
+        value = isOpenCodeGoEndpoint(config.apiUrl) ? 'max' : 'high';
         break;
       default:
         value = effort;
@@ -1385,18 +1435,25 @@ class LLMService {
   /// Generate a response (non-streaming) - content only for backward compatibility
   Future<String> generate(
     List<Map<String, dynamic>> messages,
-    LLMConfig config,
-  ) async {
-    final response = await generateWithReasoning(messages, config);
+    LLMConfig config, {
+    String? chatId,
+  }) async {
+    final response =
+        await generateWithReasoning(messages, config, chatId: chatId);
     return response.content;
   }
 
-  /// Generate a response with reasoning/thinking support (non-streaming)
+  /// Generate a response with reasoning/thinking support (non-streaming).
+  ///
+  /// [chatId] is the conversation the request belongs to. Providers that
+  /// route by conversation (OpenCode Go) derive a stable session from it.
   Future<LLMResponse> generateWithReasoning(
     List<Map<String, dynamic>> messages,
-    LLMConfig config,
-  ) async {
-    final response = await _generateWithReasoningRaw(messages, config);
+    LLMConfig config, {
+    String? chatId,
+  }) async {
+    final response =
+        await _generateWithReasoningRaw(messages, config, chatId: chatId);
     // Fallback: extract inline <think> blocks for providers without
     // structured reasoning fields (local models, R1 via compatible APIs)
     if (!response.hasReasoning) {
@@ -1437,8 +1494,9 @@ class LLMService {
 
   Future<LLMResponse> _generateWithReasoningRaw(
     List<Map<String, dynamic>> messages,
-    LLMConfig config,
-  ) async {
+    LLMConfig config, {
+    String? chatId,
+  }) async {
     final responseTokens = _contextWindowService.effectiveResponseTokenLimit(
       contextLength: config.contextLength,
       requestedTokens: config.maxTokens,
@@ -1461,11 +1519,11 @@ class LLMService {
       case LLMProvider.miniMax:
       case LLMProvider.openAICompatible:
       case LLMProvider.openai:
-        return _generateOpenAIWithReasoning(messages, config);
+        return _generateOpenAIWithReasoning(messages, config, chatId: chatId);
       case LLMProvider.claude:
         return _generateClaudeWithReasoning(messages, config);
       case LLMProvider.openRouter:
-        return _generateOpenAIWithReasoning(messages, config);
+        return _generateOpenAIWithReasoning(messages, config, chatId: chatId);
       case LLMProvider.gemini:
         return _generateGeminiWithReasoning(messages, config);
       case LLMProvider.ollama:
@@ -1478,9 +1536,11 @@ class LLMService {
   /// Generate a streaming response (content only, for backward compatibility)
   Stream<String> generateStream(
     List<Map<String, dynamic>> messages,
-    LLMConfig config,
-  ) async* {
-    await for (final chunk in generateStreamWithReasoning(messages, config)) {
+    LLMConfig config, {
+    String? chatId,
+  }) async* {
+    await for (final chunk
+        in generateStreamWithReasoning(messages, config, chatId: chatId)) {
       if (chunk.content != null) {
         yield chunk.content!;
       }
@@ -1492,12 +1552,14 @@ class LLMService {
   /// blocks stream into the reasoning UI instead of the message body.
   Stream<LLMStreamChunk> generateStreamWithReasoning(
     List<Map<String, dynamic>> messages,
-    LLMConfig config,
-  ) async* {
+    LLMConfig config, {
+    String? chatId,
+  }) async* {
     final parser = ThinkTagParser();
     try {
       await for (final chunk
-          in _generateStreamWithReasoningRaw(messages, config)) {
+          in _generateStreamWithReasoningRaw(messages, config,
+              chatId: chatId)) {
         final text = chunk.content;
         if (text != null && text.isNotEmpty) {
           final (content, reasoning) = parser.feed(text);
@@ -1530,8 +1592,9 @@ class LLMService {
 
   Stream<LLMStreamChunk> _generateStreamWithReasoningRaw(
     List<Map<String, dynamic>> messages,
-    LLMConfig config,
-  ) {
+    LLMConfig config, {
+    String? chatId,
+  }) {
     final responseTokens = _contextWindowService.effectiveResponseTokenLimit(
       contextLength: config.contextLength,
       requestedTokens: config.maxTokens,
@@ -1554,11 +1617,12 @@ class LLMService {
       case LLMProvider.miniMax:
       case LLMProvider.openAICompatible:
       case LLMProvider.openai:
-        return _streamOpenAIWithReasoning(messages, config);
+        return _streamOpenAIWithReasoning(messages, config, chatId: chatId);
       case LLMProvider.claude:
         return _streamClaudeWithReasoning(messages, config);
       case LLMProvider.openRouter:
-        return _streamOpenAIWithReasoning(messages, config); // Same as OpenAI
+        return _streamOpenAIWithReasoning(messages, config,
+            chatId: chatId); // Same as OpenAI
       case LLMProvider.gemini:
         return _streamGeminiWithReasoning(messages, config);
       case LLMProvider.ollama:
@@ -1594,7 +1658,10 @@ class LLMService {
           final response = await _dio.get(
             '${config.apiUrl}/models',
             options: Options(
-              headers: {'Authorization': 'Bearer ${config.apiKey}'},
+              headers: await _openAICompatibleHeaders(
+                config,
+                baseHeaders: {'Authorization': 'Bearer ${config.apiKey}'},
+              ),
               validateStatus: (status) => true, // Accept all status codes
             ),
           );
@@ -1873,7 +1940,10 @@ class LLMService {
           final response = await _dio.get(
             '${config.apiUrl}/models',
             options: Options(
-              headers: {'Authorization': 'Bearer ${config.apiKey}'},
+              headers: await _openAICompatibleHeaders(
+                config,
+                baseHeaders: {'Authorization': 'Bearer ${config.apiKey}'},
+              ),
             ),
           );
           _log('Models response status: ${response.statusCode}');
@@ -2159,8 +2229,9 @@ class LLMService {
   // OpenAI / OpenAI-compatible with reasoning support
   Future<LLMResponse> _generateOpenAIWithReasoning(
     List<Map<String, dynamic>> messages,
-    LLMConfig config,
-  ) async {
+    LLMConfig config, {
+    String? chatId,
+  }) async {
     final endpoint = '${config.apiUrl}/chat/completions';
     final requestData = <String, dynamic>{
       'model': config.model,
@@ -2183,10 +2254,14 @@ class LLMService {
     final response = await _dio.post(
       endpoint,
       options: Options(
-        headers: {
-          'Authorization': 'Bearer ${config.apiKey}',
-          'Content-Type': 'application/json',
-        },
+        headers: await _openAICompatibleHeaders(
+          config,
+          chatId: chatId,
+          baseHeaders: {
+            'Authorization': 'Bearer ${config.apiKey}',
+            'Content-Type': 'application/json',
+          },
+        ),
         validateStatus: (status) => true, // Accept all status codes
       ),
       data: requestData,
@@ -2237,8 +2312,9 @@ class LLMService {
 
   Stream<String> _streamOpenAI(
     List<Map<String, dynamic>> messages,
-    LLMConfig config,
-  ) async* {
+    LLMConfig config, {
+    String? chatId,
+  }) async* {
     final endpoint = '${config.apiUrl}/chat/completions';
     final requestData = <String, dynamic>{
       'model': config.model,
@@ -2254,10 +2330,14 @@ class LLMService {
     final response = await _dio.post<ResponseBody>(
       endpoint,
       options: Options(
-        headers: {
-          'Authorization': 'Bearer ${config.apiKey}',
-          'Content-Type': 'application/json',
-        },
+        headers: await _openAICompatibleHeaders(
+          config,
+          chatId: chatId,
+          baseHeaders: {
+            'Authorization': 'Bearer ${config.apiKey}',
+            'Content-Type': 'application/json',
+          },
+        ),
         responseType: ResponseType.stream,
       ),
       data: requestData,
@@ -2841,8 +2921,9 @@ class LLMService {
   /// OpenAI streaming with reasoning support (for o1/o3 models)
   Stream<LLMStreamChunk> _streamOpenAIWithReasoning(
     List<Map<String, dynamic>> messages,
-    LLMConfig config,
-  ) async* {
+    LLMConfig config, {
+    String? chatId,
+  }) async* {
     try {
       final endpoint = '${config.apiUrl}/chat/completions';
       final requestData = <String, dynamic>{
@@ -2866,10 +2947,14 @@ class LLMService {
       final response = await _dio.post<ResponseBody>(
         endpoint,
         options: Options(
-          headers: {
-            'Authorization': 'Bearer ${config.apiKey}',
-            'Content-Type': 'application/json',
-          },
+          headers: await _openAICompatibleHeaders(
+            config,
+            chatId: chatId,
+            baseHeaders: {
+              'Authorization': 'Bearer ${config.apiKey}',
+              'Content-Type': 'application/json',
+            },
+          ),
           responseType: ResponseType.stream,
           validateStatus: (status) => true, // Accept all status codes
         ),

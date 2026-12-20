@@ -451,6 +451,7 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
     yield* _llmService.generateStreamWithReasoning(
       _withPrefill(messages),
       config,
+      chatId: state.chat?.id,
     );
   }
 
@@ -495,6 +496,7 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
                 await _llmService.generateWithReasoning(
                   _withPrefill(context),
                   config,
+                  chatId: state.chat?.id,
                 );
         if (prefill.isEmpty) return response;
         return LLMResponse(
@@ -511,6 +513,7 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
             await _llmService.generateWithReasoning(
               _withPrefill(request.messages),
               request.config,
+              chatId: request.chatId,
             );
         if (prefill.isEmpty) return response;
         return LLMResponse(
@@ -531,12 +534,19 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
     final session = _activeGenerationSession;
     try {
       if (session == null) {
-        return _llmService.generateWithReasoning(context, config);
+        return _llmService.generateWithReasoning(
+          context,
+          config,
+          chatId: state.chat?.id,
+        );
       }
       return await session.generate(
         context,
-        (request) =>
-            _llmService.generateWithReasoning(request.messages, request.config),
+        (request) => _llmService.generateWithReasoning(
+          request.messages,
+          request.config,
+          chatId: request.chatId,
+        ),
       );
     } finally {
       if (session != null) _closeGenerationSession(session);
@@ -3005,6 +3015,7 @@ class ActiveChatNotifier extends StateNotifier<ActiveChatState> {
         config: config,
         characterName: character?.name,
         userName: persona?.name.isNotEmpty == true ? persona!.name : 'User',
+        chatId: chat.id,
       );
 
       // Add summary to chat

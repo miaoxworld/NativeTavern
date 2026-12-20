@@ -21,6 +21,7 @@ typedef ToolGenerationTransport = Future<ToolProviderTurn> Function({
   required ToolCallingConfiguration toolConfiguration,
   required ToolCallingAdapter adapter,
   required ToolCancellationToken cancellationToken,
+  String? chatId,
 });
 
 typedef ToolProgressCallback = void Function(ToolCallProgress progress);
@@ -83,6 +84,7 @@ final class ToolGenerationLoop {
             ),
             adapter: adapter,
             cancellationToken: localCancellation.token,
+            chatId: chatId,
           ),
           stopwatch,
           limits,

@@ -136,6 +136,9 @@ class _ChatAndMemoryLlmService extends LLMService {
   Future<LLMResponse> generateWithReasoning(
     List<Map<String, dynamic>> messages,
     LLMConfig config,
+    {
+      String? chatId,
+    }
   ) async {
     final isExtraction = messages.any(
       (message) =>

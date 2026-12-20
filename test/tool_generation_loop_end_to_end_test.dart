@@ -107,6 +107,7 @@ void main() {
       required toolConfiguration,
       required adapter,
       required cancellationToken,
+      String? chatId,
     }) async {
       transports++;
       return _textTurn('unexpected');
@@ -151,6 +152,7 @@ void main() {
       required toolConfiguration,
       required adapter,
       required cancellationToken,
+      String? chatId,
     }) async {
       continuations.add(continuationMessages);
       if (round++ == 0) {
@@ -214,6 +216,7 @@ void main() {
         required toolConfiguration,
         required adapter,
         required cancellationToken,
+        String? chatId,
       }) async {
         if (round++ == 0) {
           return ToolProviderTurn(
@@ -289,6 +292,7 @@ void main() {
         required toolConfiguration,
         required adapter,
         required cancellationToken,
+        String? chatId,
       }) async {
         if (round++ == 0) {
           expect(toolConfiguration.tools.single.name, tool.qualifiedName);
@@ -400,6 +404,7 @@ void main() {
       required toolConfiguration,
       required adapter,
       required cancellationToken,
+      String? chatId,
     }) {
       started.complete();
       final result = Completer<ToolProviderTurn>();
@@ -628,6 +633,7 @@ ToolGenerationTransport _constantTransport(ToolProviderTurn turn) {
     required toolConfiguration,
     required adapter,
     required cancellationToken,
+    String? chatId,
   }) async =>
       turn;
 }

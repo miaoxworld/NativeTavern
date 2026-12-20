@@ -83,6 +83,7 @@ class ChatSummarizationService {
     required LLMConfig config,
     String? characterName,
     String? userName,
+    String? chatId,
   }) async {
     debugPrint('📝 Generating summary for ${messages.length} messages...');
     
@@ -100,6 +101,7 @@ class ChatSummarizationService {
     final summaryText = await _generateSummaryText(
       prompt: prompt,
       config: config,
+      chatId: chatId,
     );
     
     debugPrint('📝 Generated summary: ${summaryText.substring(0, summaryText.length > 100 ? 100 : summaryText.length)}...');
@@ -169,6 +171,7 @@ class ChatSummarizationService {
   Future<String> _generateSummaryText({
     required String prompt,
     required LLMConfig config,
+    String? chatId,
   }) async {
     final buffer = StringBuffer();
     
@@ -185,7 +188,11 @@ class ChatSummarizationService {
     ];
     
     // Generate using LLM service
-    await for (final chunk in _llmService.generateStreamWithReasoning(messages, summaryConfig)) {
+    await for (final chunk in _llmService.generateStreamWithReasoning(
+      messages,
+      summaryConfig,
+      chatId: chatId,
+    )) {
       if (chunk.content != null) {
         buffer.write(chunk.content);
       }

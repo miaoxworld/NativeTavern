@@ -113,6 +113,7 @@ final class _ToolLoopLLMService extends LLMService {
     required ToolCallingConfiguration toolConfiguration,
     required ToolCallingAdapter adapter,
     required ToolCancellationToken cancellationToken,
+    String? chatId,
   }) async {
     cancellationToken.throwIfCancelled();
     toolTurns++;
@@ -166,6 +167,9 @@ final class _ToolLoopLLMService extends LLMService {
   Future<LLMResponse> generateWithReasoning(
     List<Map<String, dynamic>> messages,
     LLMConfig config,
+    {
+      String? chatId,
+    }
   ) async {
     normalTurns++;
     return const LLMResponse(content: 'Unexpected normal response.');

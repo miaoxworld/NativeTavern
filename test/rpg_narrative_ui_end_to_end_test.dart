@@ -364,6 +364,9 @@ class _ControlledLlmService extends LLMService {
   Future<LLMResponse> generateWithReasoning(
     List<Map<String, dynamic>> messages,
     LLMConfig config,
+    {
+      String? chatId,
+    }
   ) =>
       _next(messages);
 
@@ -371,6 +374,9 @@ class _ControlledLlmService extends LLMService {
   Stream<LLMStreamChunk> generateStreamWithReasoning(
     List<Map<String, dynamic>> messages,
     LLMConfig config,
+    {
+      String? chatId,
+    }
   ) async* {
     final response = await _next(messages);
     final midpoint = response.content.length ~/ 2;
