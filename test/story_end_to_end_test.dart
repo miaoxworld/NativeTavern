@@ -526,6 +526,9 @@ class _StoryLlmService extends LLMService {
   Future<LLMResponse> generateWithReasoning(
     List<Map<String, dynamic>> messages,
     LLMConfig config,
+    {
+      String? chatId,
+    }
   ) async {
     requests.add(messages);
     final system = messages

@@ -298,6 +298,7 @@ void main() {
           required toolConfiguration,
           required adapter,
           required cancellationToken,
+          String? chatId,
         }) async {
           turn++;
           if (turn == 1) {
@@ -440,6 +441,9 @@ class _CapturingLLMService extends LLMService {
   Future<LLMResponse> generateWithReasoning(
     List<Map<String, dynamic>> messages,
     LLMConfig config,
+    {
+      String? chatId,
+    }
   ) async {
     capturedMessages = messages;
     return LLMResponse(content: reply);

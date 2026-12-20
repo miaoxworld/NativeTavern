@@ -380,6 +380,9 @@ class _MemoryLlmService extends LLMService {
   Future<String> generate(
     List<Map<String, dynamic>> messages,
     LLMConfig config,
+    {
+      String? chatId,
+    }
   ) {
     switch (mode) {
       case _LlmMode.invalid:

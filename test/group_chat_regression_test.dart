@@ -166,6 +166,9 @@ final class _ControlledLlmService extends LLMService {
   Stream<LLMStreamChunk> generateStreamWithReasoning(
     List<Map<String, dynamic>> messages,
     LLMConfig config,
+    {
+      String? chatId,
+    }
   ) async* {
     final requestNumber = ++_requestCount;
     _activeRequests++;

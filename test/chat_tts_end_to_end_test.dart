@@ -194,6 +194,9 @@ class _ReplyingLLMService extends LLMService {
   Future<LLMResponse> generateWithReasoning(
     List<Map<String, dynamic>> messages,
     LLMConfig config,
+    {
+      String? chatId,
+    }
   ) async {
     return const LLMResponse(content: 'Take the eastern road.');
   }

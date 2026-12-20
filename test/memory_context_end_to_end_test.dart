@@ -443,6 +443,9 @@ final class _RecordingLLMService extends LLMService {
   Future<LLMResponse> generateWithReasoning(
     List<Map<String, dynamic>> messages,
     LLMConfig config,
+    {
+      String? chatId,
+    }
   ) async {
     requests.add([
       for (final message in messages) Map<String, dynamic>.from(message),
